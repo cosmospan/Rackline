@@ -1,6 +1,7 @@
 //! Rackline: a native, agentless VPS manager.
 
 mod assets;
+mod backups;
 mod field;
 mod fleet;
 mod gate;
@@ -89,6 +90,9 @@ pub struct Rackline {
     key_sel: Option<String>,
     /// Backups from the last revoke, for one-click undo.
     revoked: Vec<(usize, String)>,
+    /// The backup audit, per server, and when it last ran.
+    backups: HashMap<usize, backups::BackupScan>,
+    backups_at: Option<std::time::Instant>,
 }
 
 const RAIL: &[&str] = &[
@@ -197,6 +201,8 @@ impl Rackline {
             keys: HashMap::new(),
             key_sel: None,
             revoked: vec![],
+            backups: HashMap::new(),
+            backups_at: None,
         };
         Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
@@ -1345,6 +1351,7 @@ impl Rackline {
             Screen::Pins => self.pins_screen(window, cx),
             Screen::Security => self.security_screen(window, cx),
             Screen::Keys => self.keys_screen(cx),
+            Screen::Backups => self.backups_screen(cx),
             other => self.todo_screen(other),
         };
         let sidebar: Option<AnyElement> = match self.screen {

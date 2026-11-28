@@ -7,6 +7,7 @@
 //! Host keys are checked strictly against your `known_hosts`, including hashed
 //! entries. An unknown or changed key is an error, never a silent accept.
 
+pub mod backups;
 mod client;
 pub mod keys;
 mod probe;

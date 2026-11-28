@@ -169,6 +169,8 @@ impl Rackline {
         self.session = None;
         self.fleet.clear();
         self.keys.clear();
+        self.backups.clear();
+        self.backups_at = None;
         self.revoked.clear();
         self.selected = 0;
         self.screen = Screen::Rack;

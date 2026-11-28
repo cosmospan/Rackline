@@ -11,7 +11,9 @@ if command -v apt >/dev/null 2>&1; then
 fi
 systemctl --failed --no-legend --plain 2>/dev/null | awk '{sub(".service","",$1); print "failed="$1}'
 ss -Hltnp 2>/dev/null | awk '{print "listen="$4" "$6}'
-cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | awk 'tolower($1)=="permitrootlogin"||tolower($1)=="passwordauthentication"{print "sshd_"tolower($1)"="tolower($2)}'
+[ "$(id -u)" = 0 ] && sshd -T 2>/dev/null | awk '$1=="permitrootlogin"||$1=="passwordauthentication"{print "sshd_"$1"="$2}'
+[ -r /etc/ssh/sshd_config ] && echo sshd_read=1
+cat /etc/ssh/sshd_config.d/*.conf /etc/ssh/sshd_config 2>/dev/null | awk 'tolower($1)=="permitrootlogin"||tolower($1)=="passwordauthentication"{print "sshd_"tolower($1)"="tolower($2)}'
 for s in ufw firewalld nftables fail2ban unattended-upgrades; do echo "svc_$s=$(systemctl is-active $s 2>/dev/null)"; done
 last -n 1 -i -w --time-format iso 2>/dev/null | awk 'NR==1 && $1!="" && $1!="wtmp"{print $1" "$3" "$4}' | { read -r u h ts || exit 0; t=$(date -d "$ts" +%s 2>/dev/null) && echo "last=$u $h $(( ($(date +%s) - t) / 3600 ))" || echo "last=$u $h"; }
 echo "user=$(id -un)"
@@ -111,6 +113,11 @@ pub fn parse_probe(out: &str) -> Facts {
         }
     }
     f.firewall_active = firewall_seen;
+    // Not set anywhere: OpenSSH's own defaults apply.
+    if out.lines().any(|l| l == "sshd_read=1") {
+        f.root_login.get_or_insert(false);
+        f.password_auth.get_or_insert(true);
+    }
     // OpenSSH defaults when the config does not say.
     if f.password_auth.is_none() && f.os.is_some() {
         f.password_auth = Some(true);
@@ -211,6 +218,14 @@ weird=
     fn missing_systemctl_is_unknown() {
         let f = parse_probe("svc_ufw=\nsvc_fail2ban=\n");
         assert_eq!((f.firewall_active, f.fail2ban_active), (None, None));
+    }
+
+    #[test]
+    fn sshd_defaults_apply_when_nothing_is_set() {
+        let f = parse_probe("sshd_read=1\n");
+        assert_eq!(f.root_login, Some(false));
+        assert_eq!(f.password_auth, Some(true));
+        assert_eq!(parse_probe("").root_login, None);
     }
 
     #[test]

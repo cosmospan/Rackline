@@ -119,7 +119,12 @@ pub fn eyebrow(t: &Theme, s: impl Into<SharedString>) -> Div {
 }
 
 /// The amber call to action with its shortcut.
-pub fn glow_button(id: &'static str, label: &'static str, keys: &'static str) -> Stateful<Div> {
+pub fn glow_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    keys: &'static str,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
     div()
         .id(id)
         .flex_none()

@@ -25,6 +25,19 @@ pub struct VaultData {
     pub score_log: Vec<(String, u8)>,
     /// The hardening runs Rackline made, newest last, so they can be undone.
     pub changes: Vec<Change>,
+    /// Restore checks run from the Backups screen, newest last.
+    pub drills: Vec<Drill>,
+}
+
+/// A restore check: the latest dump of a dataset was read back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Drill {
+    pub server: String,
+    pub dataset: String,
+    /// `YYYY-MM-DD`.
+    pub when: String,
+    pub ok: bool,
+    pub detail: String,
 }
 
 /// A host key verified by you and pinned in the vault.
