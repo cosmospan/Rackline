@@ -29,6 +29,7 @@ winresource = "0.1"
 [package.metadata.deb]
 name = "rackline"
 maintainer = "Rackline <https://github.com/cosmospan/Rackline>"
+copyright = "2026, Rackline contributors"
 section = "net"
 priority = "optional"
 extended-description = "A native, agentless VPS manager. Imports ~/.ssh/config, scans servers read-only over SSH, and hardens them with reversible changes."
