@@ -1,51 +1,143 @@
-# Rackline
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/brand/banner-light.png">
+  <img alt="Rackline. Every server you run, racked in one native app." src="docs/brand/banner-dark.png">
+</picture>
 
-**A native desktop app for the servers you run.** See every VPS as a server in a
-rack, find what is risky, and fix it safely, without installing anything on
-your servers and without an account.
+<p align="center">
+  <a href="https://github.com/cosmospan/Rackline/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cosmospan/Rackline/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-FFB224">
+  <img alt="Rust" src="https://img.shields.io/badge/rust-stable-FF8A3D">
+  <img alt="unsafe forbidden" src="https://img.shields.io/badge/unsafe-forbidden-3DD68C">
+  <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-native-89959A">
+</p>
 
-Built in Rust with [GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com).
-No web view. Licensed under Apache-2.0.
+<p align="center">
+  <b>Rackline</b> is a native desktop app for developers and indie hackers who run their own VPSs.<br>
+  It shows each server as a unit in a rack, scores how exposed it is, and fixes the risky parts<br>
+  with every change previewed, reversible and impossible to lock you out.
+</p>
 
-![The rack home screen](docs/rack.png)
+<p align="center">
+  <a href="#see-it">See it</a> ·
+  <a href="#why-rackline">Why</a> ·
+  <a href="#security-model">Security model</a> ·
+  <a href="#status">Status</a> ·
+  <a href="#build-and-run">Build</a>
+</p>
 
-## Why
+<br>
 
-Developers and indie hackers who run a handful of VPSs keep hitting the same
-problems: they can't see all their servers in one place, fresh boxes ship with
-unsafe defaults, backups fail silently, keys outlive the people who held them,
-and it's easy to run a command on the wrong server. Rackline puts all of that
-in one native app that treats security as the first feature.
+## See it
 
-## What works today (milestone 1)
+<p align="center">
+  <img src="docs/screens/rack.png" alt="The rack: every server is a faceplate with LEDs, meters and an LCD showing its score and worst problem">
+</p>
+<p align="center"><sub><b>Your rack.</b> Every server is a faceplate. The LCD shows its score and worst problem, red ports are open to the internet, and the riskiest box sits on top. Click one to pull it out.</sub></p>
 
-| Area | Status |
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screens/set-the-pins.png" alt="Set the pins: hardening a new server as a pin-tumbler lock"></td>
+    <td width="50%"><img src="docs/screens/security.png" alt="Threat radar and a blocked host-key change"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Set the pins.</b> Each fix lines up one pin on the shear line, from 34 to 91 in about 90 seconds. A second session stays open and everything auto-undoes in 60 s unless you confirm.</sub></td>
+    <td><sub><b>Threat radar.</b> Closer to the centre means worse. A changed host key blocks the connection and shows you both fingerprints before you decide.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screens/backups.png" alt="Backups audit with blast radius"></td>
+    <td><img src="docs/screens/terminal.png" alt="Terminal with hop chain and diagnosis"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Would you survive a bad day?</b> A read-only audit of every database and volume, plus the blast radius if one provider account gets locked.</sub></td>
+    <td><sub><b>Terminal.</b> The path from your laptop through your YubiKey to the box, recorded to a signed audit log, with a plain-language diagnosis.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screens/keys.png" alt="Keys: who can reach which server"></td>
+    <td><img src="docs/screens/agent.png" alt="AI agent with a guarded seat"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Keys.</b> See which key reaches which box and revoke one everywhere in a single step.</sub></td>
+    <td><sub><b>A guarded seat for AI.</b> Bring your own model. It sees one host, never your keys, and every command that changes something waits for your yes.</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screens/daylight.png" alt="Server dashboard in the Daylight theme" width="85%">
+</p>
+<p align="center"><sub><b>Night shift and Daylight.</b> Switch from the title bar, or follow your system.</sub></p>
+
+> [!NOTE]
+> The screens above are the product design. Milestone 1 ships the rack, the agentless scan, the vault and the import, and they already run natively. See [Status](#status) for what's real today, with screenshots of the actual app.
+
+## Why Rackline
+
+If you run a handful of servers, the same things keep going wrong.
+
+| The pain | What Rackline does |
 |---|---|
-| **The rack.** Each server is a faceplate with an LCD showing its score and its worst problem, drive bay and NIC lights, DSK/RAM meters, riskiest on top. Click one to pull it out and inspect it. | ✅ native GPUI UI |
-| **Agentless check.** One SSH session runs a read-only probe (no sudo, nothing written) and turns the output into findings and a 0–100 score. | ✅ `rackline-ssh` |
-| **Strict host keys.** Unknown, changed or revoked host keys are refused with the fingerprint and a plain explanation. There is no "accept anything". | ✅ |
-| **Auth.** Uses ssh-agent first (YubiKey/FIDO and password-manager agents work), then `IdentityFile`. | ✅ |
-| **Import, no account.** Reads `~/.ssh/config` (OpenSSH first-value-wins rules, `Host *`, negated patterns, `ProxyJump`) and `known_hosts`. Root and password hosts are flagged, git forges are skipped. | ✅ `rackline-import` |
-| **Vault.** One local file, Argon2id (64 MiB, t=3) + XChaCha20-Poly1305, header authenticated, written atomically with mode 0600. | ✅ `rackline-vault` |
-| Dark and light themes, switchable from the title bar | ✅ |
-| Terminal, SFTP, "Set the pins" hardening with 60 s auto-undo, backups audit, revoke a key everywhere, AI agent seat | 🗺 next milestones |
+| Servers are scattered across Hetzner, DigitalOcean, AWS and others, and you lose track of what's where | One rack for all of them, imported from the `~/.ssh/config` you already have. No account and no cloud. |
+| A fresh VPS ships with root login, passwords and every port open | **Set the pins** hardens it in about 90 seconds, and nothing can lock you out |
+| Backups fail silently, or live in the same account as the server | A read-only audit finds every database and asks whether the copy would survive |
+| Keys outlive the laptops and people that held them | See which key reaches which box, and revoke one everywhere |
+| "Was that host key change me, or someone in the middle?" | Strict by default. You see both fingerprints and decide. |
+| Monitoring tools want an agent on every box | Nothing is installed. One read-only SSH session per scan. |
+| AI on production feels like handing over root | A guarded seat with per-server rules, masked secrets and a kill switch |
 
 ## Security model
 
-* **Nothing on your servers.** No agent, no daemon, no cron job. The exact
-  probe is in [`crates/rackline-ssh/src/probe.rs`](crates/rackline-ssh/src/probe.rs),
-  and a test fails the build if it ever contains `sudo`, a redirect into a
-  file, `rm`, `chmod`, `curl` or `wget`.
-* **Nothing leaves your machine.** No account, no telemetry, no cloud sync.
-* **Private keys are never copied.** Rackline uses your agent or reads the
-  key file you already point SSH at. Keys never enter the vault.
-* **Secrets at rest** are sealed with XChaCha20-Poly1305 using a key from
-  Argon2id. Changing any KDF parameter or the salt breaks decryption instead of
-  silently weakening it, and weak parameters are refused.
-* **Supply chain.** `cargo deny` checks licenses, advisories and sources in CI.
-  `unsafe_code` is forbidden in every Rackline crate.
+Security is the first feature, not a settings page.
 
-## Layout
+- **Nothing on your servers.** There's no agent, daemon or cron job. The probe is one read-only script ([`probe.rs`](crates/rackline-ssh/src/probe.rs)), and a test fails the build if it ever contains `sudo`, a write redirect, `rm`, `chmod`, `curl` or `wget`.
+- **Nothing leaves your machine.** No account, no telemetry, no sync unless you turn it on.
+- **Strict host keys.** Unknown, changed and revoked keys are refused, with the SHA256 fingerprint and a plain explanation. There is no "accept anything" switch.
+- **Your keys stay yours.** Rackline uses ssh-agent first (YubiKey/FIDO and password-manager agents work), then your `IdentityFile`. Private keys never enter the vault.
+- **Vault.** One local file sealed with XChaCha20-Poly1305 under a key from Argon2id (64 MiB, t=3). The header is authenticated, so tampering with the KDF parameters breaks decryption instead of weakening it. Weak parameters are refused. Writes are atomic with mode `0600`.
+- **Supply chain.** `cargo deny` checks advisories, licenses and sources on every push. `unsafe_code` is forbidden in every Rackline crate.
+
+## Status
+
+**Milestone 1 is done.** It's the native app, the scan and the foundations, running on macOS, Windows and Linux.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/rack.png" alt="The native Rackline app, dark"></td>
+    <td width="50%"><img src="docs/rack-light.png" alt="The native Rackline app, light"></td>
+  </tr>
+  <tr><td colspan="2" align="center"><sub>The real app today, rendered by GPUI: no web view, no Electron.</sub></td></tr>
+</table>
+
+| | Feature | Where |
+|---|---|---|
+| ✅ | Rack home screen with faceplates, LCD scores, drive and NIC lights, pull-out inspector | `rackline-app` |
+| ✅ | Night shift and Daylight themes, switchable from the title bar | `rackline-app` |
+| ✅ | Agentless read-only probe over SSH, turned into findings and a 0–100 score | `rackline-ssh`, `rackline-core` |
+| ✅ | Strict known_hosts checking (unknown, changed, revoked) | `rackline-ssh` |
+| ✅ | ssh-agent and IdentityFile auth | `rackline-ssh` |
+| ✅ | `~/.ssh/config` and `known_hosts` import with OpenSSH semantics | `rackline-import` |
+| ✅ | Encrypted local vault | `rackline-vault` |
+| 🛠 | Terminal and SFTP | next |
+| 🛠 | Set the pins, with 60 s auto-undo | next |
+| 🗺 | Backups audit, key revocation, audit log, AI seat | planned |
+
+## Build and run
+
+```sh
+git clone https://github.com/cosmospan/Rackline && cd Rackline
+cargo run -p rackline                        # the app
+RACKLINE_THEME=light cargo run -p rackline   # in Daylight
+cargo test --workspace                       # 35 tests
+```
+
+On Linux, install `libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev` first.
+
+To probe one real server from the command line (its host key must already be in `~/.ssh/known_hosts`):
+
+```sh
+cargo run -p rackline-ssh --example probe -- HOST USER [PORT] [IDENTITY_FILE]
+```
+
+<details>
+<summary><b>Workspace layout</b></summary>
 
 ```
 crates/
@@ -54,31 +146,18 @@ crates/
   rackline-import   ~/.ssh/config and known_hosts
   rackline-ssh      agentless read-only probe over SSH (russh)
   rackline-app      the GPUI desktop app (binary: rackline)
+packaging/icons     .icns, .ico and the Linux hicolor set
+docs/               screens, brand and screenshots
 ```
 
-## Build and run
+</details>
 
-```sh
-# Linux needs: libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev
-cargo run -p rackline            # the app
-cargo test --workspace           # 35 tests
-RACKLINE_THEME=light cargo run -p rackline
-```
+## Built with
 
-Probe one real server from the command line (host key must already be in
-`~/.ssh/known_hosts`):
-
-```sh
-cargo run -p rackline-ssh --example probe -- HOST USER [PORT] [IDENTITY_FILE]
-```
-
-## Design
-
-The screens were designed first in Doop, and the app follows them. The rack,
-the "Set the pins" lock and the Daylight theme all come from there.
+[GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com) for a GPU-rendered native UI · [russh](https://github.com/Eugeny/russh) for SSH · [RustCrypto](https://github.com/RustCrypto) for Argon2id and XChaCha20-Poly1305 · [Geist](https://vercel.com/font) and [Lucide](https://lucide.dev) for type and icons.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). The bundled Geist fonts are under the SIL
-Open Font License and the Lucide icons under the ISC license. Their license
-files are next to them in `crates/rackline-app/assets/`.
+Apache-2.0. See [LICENSE](LICENSE). The bundled Geist fonts are under the SIL Open Font License and the Lucide icons under the ISC license. Their license files sit next to them in `crates/rackline-app/assets/`.
+
+<p align="center"><br><img src="docs/brand/rackline-macos-256.png" width="72" alt=""></p>
