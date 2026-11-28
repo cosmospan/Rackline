@@ -41,7 +41,7 @@
     <td width="50%"><img src="docs/screens/security.png" alt="Threat radar and a blocked host-key change"></td>
   </tr>
   <tr>
-    <td><sub><b>Set the pins.</b> Each fix lines up one pin on the shear line, from 34 to 91 in about 90 seconds. A second session stays open and everything auto-undoes in 60 s unless you confirm.</sub></td>
+    <td><sub><b>Set the pins.</b> Each fix lines up one pin on the shear line and shows the files it touches first. A second session stays open and everything undoes itself unless you confirm.</sub></td>
     <td><sub><b>Threat radar.</b> Closer to the centre means worse. A changed host key blocks the connection and shows you both fingerprints before you decide.</sub></td>
   </tr>
   <tr>
@@ -50,7 +50,7 @@
   </tr>
   <tr>
     <td><sub><b>Would you survive a bad day?</b> A read-only audit of every database and volume, plus the blast radius if one provider account gets locked.</sub></td>
-    <td><sub><b>Terminal.</b> The path from your laptop through your YubiKey to the box, recorded to a signed audit log, with a plain-language diagnosis.</sub></td>
+    <td><sub><b>Terminal.</b> A real session: the path from your laptop to the box with the host key check, a file browser over SFTP, and snippets that type without running.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/screens/keys.png" alt="Keys: who can reach which server"></td>
@@ -68,7 +68,7 @@
 <p align="center"><sub><b>Night shift and Daylight.</b> Switch from the title bar, or follow your system.</sub></p>
 
 > [!NOTE]
-> The screens above are the product design. Milestone 1 ships the rack, the agentless scan, the vault and the import, and they already run natively. See [Status](#status) for what's real today, with screenshots of the actual app.
+> Every screenshot here is the real app. The terminal is a live session on a test server; the others use the built-in demo rack (`RACKLINE_DEMO=1`), so the servers and numbers are made up.
 
 ## Why Rackline
 
@@ -131,6 +131,7 @@ Security is the first feature, not a settings page.
 | ✅ | AI agent seat: your model and key, your rules, masked secrets, Esc kills the step on the server | `rackline-app` |
 | ✅ | Terminal tunnels (`ssh -L`, 127.0.0.1 only) and a local suggestion bar that types, never runs | `rackline-app`, `rackline-ssh` |
 | ✅ | Settings: themes, accent, schedule, terminal font, lock timer, shortcuts | `rackline-app` |
+| ✅ | Guided connecting: sign in with a key, passphrase or password inline, compare a changed host key side by side | `rackline-ssh`, `rackline-app` |
 
 ## Download
 
@@ -142,7 +143,7 @@ Get the latest build for macOS, Windows or Linux from [Releases](https://github.
 git clone https://github.com/cosmospan/Rackline && cd Rackline
 cargo run -p rackline                        # the app
 RACKLINE_THEME=light cargo run -p rackline   # in Daylight
-cargo test --workspace                       # 98 tests
+cargo test --workspace                       # 99 tests
 RACKLINE_DEMO=1 cargo run -p rackline        # a demo rack, nothing saved
 ```
 

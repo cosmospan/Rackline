@@ -2872,10 +2872,15 @@ impl Rackline {
                         .font_family(MONO)
                         .text_size(px(10.5))
                         .text_color(t.faint)
+                        .whitespace_normal()
                         .child(if self.fleet[ix].is_demo() {
-                            "demo server · no files"
+                            "demo server · no files".to_string()
+                        } else if let Some(e) = live.and_then(|l| l.files_err.as_ref()) {
+                            format!("files unavailable: {e}. Is the sftp subsystem on?")
+                        } else if live.is_some_and(|l| l.link != Link::Up) {
+                            "not connected".to_string()
                         } else {
-                            "opening SFTP…"
+                            "opening SFTP…".to_string()
                         }),
                 )
             }

@@ -91,6 +91,8 @@ pub struct Live {
     pub host_key: Option<rackline_ssh::HostKeyError>,
     /// Set when signing in failed: what was tried, so the app can ask.
     pub auth: Option<rackline_ssh::AuthFailure>,
+    /// Why the file browser could not open; the shell still works.
+    pub files_err: Option<String>,
     /// Unique per connection attempt, so tasks of a replaced one stop.
     pub id: u64,
 }
@@ -112,6 +114,7 @@ impl Live {
             events: Vec::new(),
             host_key: None,
             auth: None,
+            files_err: None,
             id: 0,
         }
     }
@@ -423,13 +426,19 @@ impl Rackline {
         if live.files.is_some() {
             return;
         }
+        live.files_err = None;
         cx.spawn(async move |this, cx| {
             let res = rt()
                 .spawn(async move {
-                    let f = conn.files().await?;
-                    let home = f.home().await?;
-                    let list = f.list(&home).await?;
-                    Ok::<_, rackline_ssh::SshError>((f, home, list))
+                    // A server without the sftp subsystem never answers; don't wait forever.
+                    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                        let f = conn.files().await?;
+                        let home = f.home().await?;
+                        let list = f.list(&home).await?;
+                        Ok::<_, rackline_ssh::SshError>((f, home, list))
+                    })
+                    .await
+                    .unwrap_or(Err(rackline_ssh::SshError::Timeout))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -447,8 +456,8 @@ impl Rackline {
                             note: None,
                         });
                     }
-                    Ok(Err(e)) => l.link = Link::Failed(format!("Files: {e}")),
-                    Err(e) => l.link = Link::Failed(e.to_string()),
+                    Ok(Err(e)) => l.files_err = Some(e.to_string()),
+                    Err(e) => l.files_err = Some(e.to_string()),
                 }
                 cx.notify();
             });

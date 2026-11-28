@@ -839,11 +839,29 @@ impl Rackline {
             return page.child(n);
         }
         let Some(fs) = fs else {
+            let ix = self.selected;
+            let err = self.live.get(&ix).and_then(|l| l.files_err.clone());
             return page.child(
                 card(&t)
                     .p(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
                     .text_color(t.muted)
-                    .child("Opening SFTP…"),
+                    .child(match &err {
+                        Some(e) => format!(
+                            "The file browser could not open: {e}. The server needs the SFTP \
+                             subsystem (Subsystem sftp in sshd_config). The terminal still works."
+                        ),
+                        None => "Opening SFTP…".into(),
+                    })
+                    .when(err.is_some(), |d| {
+                        d.child(div().flex().child(
+                            ghost_button(&t, "sftp-retry", "Try again").on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| this.open_files(ix, cx),
+                            )),
+                        ))
+                    }),
             );
         };
 
