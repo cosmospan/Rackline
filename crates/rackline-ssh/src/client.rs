@@ -221,6 +221,16 @@ pub struct AuthFailure {
     pub password_allowed: bool,
     /// The passphrase or password you typed was wrong.
     pub typed_wrong: Option<String>,
+    /// The server hung up during sign-in, usually after too many keys.
+    pub closed_early: bool,
+}
+
+/// russh reports a server that closed the connection as a failed send.
+fn hung_up(e: &russh::Error) -> bool {
+    matches!(
+        e,
+        russh::Error::SendError | russh::Error::Disconnect | russh::Error::HUP
+    ) || e.to_string().to_lowercase().contains("send error")
 }
 
 impl std::fmt::Display for AuthFailure {
@@ -228,6 +238,8 @@ impl std::fmt::Display for AuthFailure {
         write!(f, "could not sign in as {}", self.user)?;
         if let Some(w) = &self.typed_wrong {
             write!(f, ": {w}")?;
+        } else if self.closed_early {
+            write!(f, ": the server hung up after too many keys")?;
         } else if !self.locked.is_empty() {
             write!(f, ": {} needs its passphrase", self.locked.join(", "))?;
         }
@@ -311,55 +323,28 @@ async fn authenticate(
         return Err(SshError::Auth(fail));
     }
     if let Some(path) = &creds.key {
-        if try_key_file(
+        match try_key_file(
             session,
             server,
             path,
             creds.passphrase.as_deref().map(|s| s.as_str()),
             &mut fail,
         )
-        .await?
+        .await
         {
-            return Ok(());
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(SshError::Ssh(e)) if hung_up(&e) => {
+                fail.closed_early = true;
+                return Err(SshError::Auth(fail));
+            }
+            Err(e) => return Err(e),
         }
         if fail.typed_wrong.is_some() || fail.locked.contains(path) {
             return Err(SshError::Auth(fail));
         }
     }
-    // 1. ssh-agent (covers YubiKey / FIDO keys and 1Password-style agents).
-    #[cfg(unix)]
-    {
-        let sock = std::env::var("SSH_AUTH_SOCK").unwrap_or_default();
-        match keys::agent::client::AgentClient::connect_env().await {
-            Ok(mut agent) if !sock.is_empty() => {
-                let ids = agent.request_identities().await.unwrap_or_default();
-                let n = ids.len();
-                for id in ids {
-                    let keys::agent::AgentIdentity::PublicKey { key, .. } = id else {
-                        continue;
-                    };
-                    let hash = session.best_supported_rsa_hash().await?.flatten();
-                    if let Ok(r) = session
-                        .authenticate_publickey_with(&server.user, key, hash, &mut agent)
-                        .await
-                    {
-                        if r.success() {
-                            return Ok(());
-                        }
-                        note_methods(&r, &mut fail);
-                    }
-                }
-                fail.tried.push(if n == 0 {
-                    "ssh-agent: running, but holds no keys (ssh-add adds one)".into()
-                } else {
-                    format!("ssh-agent: {n} key(s), none accepted")
-                });
-            }
-            _ => fail.tried.push("ssh-agent: not running".into()),
-        }
-    }
-    // 2. IdentityFile from ssh config, then the default files like OpenSSH.
-    //    Passphrase-protected ones are listed so the app can ask for it.
+    // Key files in the order OpenSSH uses: IdentityFile, else the defaults.
     let files: Vec<String> = match &server.identity_file {
         Some(p) => vec![p.clone()],
         None => ["id_ed25519", "id_ecdsa", "id_rsa"]
@@ -367,19 +352,140 @@ async fn authenticate(
             .map(|n| format!("~/.ssh/{n}"))
             .collect(),
     };
-    for path in files {
-        if creds.key.as_deref() == Some(path.as_str()) {
-            continue;
+    // Their public halves, read from the .pub files (no passphrase needed).
+    let wanted: Vec<PublicKey> = creds
+        .key
+        .iter()
+        .chain(files.iter())
+        .filter_map(|p| std::fs::read_to_string(format!("{}.pub", expand_home(p))).ok())
+        .filter_map(|t| {
+            let b64 = t.split_whitespace().nth(1)?.to_string();
+            keys::parse_public_key_base64(&b64).ok()
+        })
+        .collect();
+    // A server allows only a few keys per login (MaxAuthTries, 6 by default)
+    // and then hangs up. Keep one try spare and stop before that.
+    let mut budget = 5usize;
+
+    // The order OpenSSH effectively ends up with, and the one that survives a
+    // crowded agent: (1) agent keys that match your key files, (2) the key
+    // files themselves, (3) any other agent keys while tries remain.
+    #[cfg(unix)]
+    let mut agent = {
+        let sock = std::env::var("SSH_AUTH_SOCK").unwrap_or_default();
+        if sock.is_empty() {
+            None
+        } else {
+            keys::agent::client::AgentClient::connect_env().await.ok()
         }
-        if try_key_file(session, server, &path, None, &mut fail).await? {
-            return Ok(());
+    };
+    #[cfg(unix)]
+    let (matched, others): (Vec<PublicKey>, Vec<PublicKey>) = match agent.as_mut() {
+        Some(a) => a
+            .request_identities()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| match id {
+                keys::agent::AgentIdentity::PublicKey { key, .. } => Some(key),
+                _ => None,
+            })
+            .partition(|k| wanted.iter().any(|w| w.key_data() == k.key_data())),
+        None => (vec![], vec![]),
+    };
+    #[cfg(not(unix))]
+    let (matched, others): (Vec<PublicKey>, Vec<PublicKey>) = (vec![], vec![]);
+    let agent_total = matched.len() + others.len();
+    let mut agent_offered = 0usize;
+
+    macro_rules! give_up {
+        ($closed:expr) => {{
+            fail.closed_early = $closed;
+            #[cfg(unix)]
+            fail.tried.insert(
+                0,
+                match (agent.is_some(), agent_total, agent_offered) {
+                    (false, ..) => "ssh-agent: not running".into(),
+                    (true, 0, _) => {
+                        "ssh-agent: running, but holds no keys (ssh-add adds one)".into()
+                    }
+                    (true, n, o) if o < n => {
+                        format!("ssh-agent: offered {o} of its {n} keys, none accepted")
+                    }
+                    (true, n, _) => format!("ssh-agent: {n} key(s), none accepted"),
+                },
+            );
+            if fail.tried.is_empty() && fail.locked.is_empty() {
+                fail.tried
+                    .push("no keys found in ssh-agent or ~/.ssh".into());
+            }
+            return Err(SshError::Auth(fail));
+        }};
+    }
+
+    macro_rules! via_agent {
+        ($keys:expr) => {
+            #[cfg(unix)]
+            if let Some(ag) = agent.as_mut() {
+                for key in $keys {
+                    if budget <= 1 {
+                        break;
+                    }
+                    budget -= 1;
+                    agent_offered += 1;
+                    let hash = match session.best_supported_rsa_hash().await {
+                        Ok(h) => h.flatten(),
+                        Err(e) if hung_up(&e) => give_up!(true),
+                        Err(e) => return Err(e.into()),
+                    };
+                    match session
+                        .authenticate_publickey_with(&server.user, key, hash, ag)
+                        .await
+                    {
+                        Ok(r) if r.success() => return Ok(()),
+                        Ok(r) => note_methods(&r, &mut fail),
+                        Err(e) => {
+                            let m = e.to_string().to_lowercase();
+                            if m.contains("send")
+                                || m.contains("disconnect")
+                                || m.contains("closed")
+                            {
+                                give_up!(true);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    // 1. Agent keys that match the key files (or the key you picked).
+    via_agent!(matched);
+    // 2. The key files themselves; locked ones are listed so the app can ask.
+    if creds.key.is_none() {
+        for path in &files {
+            if budget == 0 {
+                break;
+            }
+            match try_key_file(session, server, path, None, &mut fail).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => {
+                    if fail
+                        .tried
+                        .last()
+                        .is_some_and(|t| t.ends_with("not accepted by the server"))
+                    {
+                        budget = budget.saturating_sub(1);
+                    }
+                }
+                Err(SshError::Ssh(e)) if hung_up(&e) => give_up!(true),
+                Err(e) => return Err(e),
+            }
         }
+        // 3. Whatever else the agent holds, while tries remain.
+        via_agent!(others);
     }
-    if fail.tried.is_empty() && fail.locked.is_empty() {
-        fail.tried
-            .push("no keys found in ssh-agent or ~/.ssh".into());
-    }
-    Err(SshError::Auth(fail))
+    give_up!(false)
 }
 
 fn expand_home(p: &str) -> String {

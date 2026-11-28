@@ -298,7 +298,15 @@ impl Rackline {
                     cx.notify();
                 }))
         };
-        let (headline, why) = if let Some(w) = &a.typed_wrong {
+        let (headline, why) = if a.closed_early && a.typed_wrong.is_none() {
+            (
+                format!("{} hung up before the right key", u.server.name),
+                "Servers allow only a few keys per sign-in (MaxAuthTries). Rackline offered \
+                 the keys below and the server closed the connection. Pick the key this \
+                 server expects, and Rackline will offer only that one."
+                    .to_string(),
+            )
+        } else if let Some(w) = &a.typed_wrong {
             (
                 "That didn't work".to_string(),
                 format!("{}. Try again.", capital(w)),
@@ -1348,6 +1356,16 @@ pub fn explain_failure(why: &str, host: &str, port: u16) -> (String, String) {
             "known_hosts marks the key it presents as revoked, so Rackline will not \
              connect. Remove the @revoked line only if you're sure."
                 .into(),
+        )
+    } else if w.contains("send error") || w.contains("disconnect") || w.contains("connection reset")
+    {
+        (
+            format!("{host} closed the connection"),
+            format!(
+                "The server hung up part-way through. Usually it saw too many keys \
+                 (MaxAuthTries) or a firewall such as fail2ban blocked you. Check \
+                 `ssh -v {host}` in a terminal, then Try again."
+            ),
         )
     } else if w.contains("scan") {
         ("Connected, but the scan failed".into(), capital(why))

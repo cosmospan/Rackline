@@ -6126,7 +6126,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rackline"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -6149,21 +6149,21 @@ dependencies = [
 
 [[package]]
 name = "rackline-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "rackline-import"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rackline-core",
 ]
 
 [[package]]
 name = "rackline-ssh"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6180,7 +6180,7 @@ dependencies = [
 
 [[package]]
 name = "rackline-vault"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "argon2 0.5.3",
  "chacha20poly1305",

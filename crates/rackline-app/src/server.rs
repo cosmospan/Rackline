@@ -523,7 +523,7 @@ pub fn gauge(
         .rounded(px(12.))
         .overflow_hidden()
         .px(px(16.))
-        .py(px(11.))
+        .py(px(8.))
         .flex()
         .items_center()
         .gap(px(14.))
@@ -533,7 +533,7 @@ pub fn gauge(
         .child(
             div()
                 .flex_none()
-                .size(px(60.))
+                .size(px(52.))
                 .child(ring(pct.unwrap_or(0.) / 100., from, to, track, 7.).size_full()),
         )
         .child(
@@ -661,9 +661,13 @@ fn board_nodes(u: &Unit) -> (Vec<Node>, Vec<Node>, Vec<u16>) {
             Node {
                 name: name.clone(),
                 sub: if bad {
-                    format!("{} open to all", ports(v))
+                    format!("{} · open to internet", ports(v))
+                } else if web {
+                    format!("{} · public website", ports(v))
+                } else if v.contains(&22) {
+                    format!("{} · remote login", ports(v))
                 } else {
-                    ports(v)
+                    format!("{} · open to internet", ports(v))
                 },
                 kind: if bad {
                     Kind::Bad
@@ -673,9 +677,9 @@ fn board_nodes(u: &Unit) -> (Vec<Node>, Vec<Node>, Vec<u16>) {
                     Kind::Plain
                 },
                 dot: if bad { c(RED) } else { c(GREEN) },
-                x: 130.,
+                x: 118.,
                 y: 0.,
-                w: 128.,
+                w: 172.,
                 h: 48.,
                 wired: true,
             }
@@ -685,15 +689,15 @@ fn board_nodes(u: &Unit) -> (Vec<Node>, Vec<Node>, Vec<u16>) {
         col1.push(Node {
             name: "tls cert".into(),
             sub: if d < 0 {
-                format!("expired {}d ago", -d)
+                format!("expired {} days ago", -d)
             } else {
-                format!("renews in {d}d")
+                format!("valid {d} more days")
             },
             kind: if d < 0 { Kind::Bad } else { Kind::Ghost },
             dot: if d < 0 { c(RED) } else { c(0x56616A) },
-            x: 130.,
+            x: 118.,
             y: 0.,
-            w: 128.,
+            w: 172.,
             h: 38.,
             wired: false,
         });
@@ -702,12 +706,12 @@ fn board_nodes(u: &Unit) -> (Vec<Node>, Vec<Node>, Vec<u16>) {
         .iter()
         .map(|(name, v)| Node {
             name: name.clone(),
-            sub: format!("{} local", ports(v)),
+            sub: format!("{} · this server only", ports(v)),
             kind: Kind::Plain,
             dot: c(GREEN),
-            x: 420.,
+            x: 404.,
             y: 0.,
-            w: 132.,
+            w: 176.,
             h: 48.,
             wired: true,
         })
@@ -715,12 +719,12 @@ fn board_nodes(u: &Unit) -> (Vec<Node>, Vec<Node>, Vec<u16>) {
     for f in &u.facts.failed_units {
         col2.push(Node {
             name: f.clone(),
-            sub: "failed · restarting".into(),
+            sub: "crashed · restarting".into(),
             kind: Kind::Bad,
             dot: c(RED),
-            x: 420.,
+            x: 404.,
             y: 0.,
-            w: 132.,
+            w: 176.,
             h: 48.,
             wired: true,
         });
@@ -728,8 +732,8 @@ fn board_nodes(u: &Unit) -> (Vec<Node>, Vec<Node>, Vec<u16>) {
     // With nothing local, the public column moves to the middle.
     if col2.is_empty() {
         for n in col1.iter_mut() {
-            n.x = 250.;
-            n.w = 150.;
+            n.x = 230.;
+            n.w = 190.;
         }
     }
     // Stack each column around the middle of the board.
@@ -1906,6 +1910,93 @@ impl Rackline {
             )
     }
 
+    /// One sentence at the top of the dashboard: is this server OK, and why.
+    fn dash_summary(&self) -> Option<Div> {
+        let t = self.theme;
+        let u = &self.fleet[self.selected];
+        if !matches!(u.scan, Scan::Done | Scan::Demo) {
+            return None;
+        }
+        let f = &u.facts;
+        let mut services: Vec<&str> = Vec::new();
+        let mut risky: Vec<String> = Vec::new();
+        for p in &f.open_ports {
+            let name = p.process.as_deref().unwrap_or(port_name(p.port));
+            if !services.contains(&name) {
+                services.push(name);
+            }
+            if p.public && ![22, 80, 443].contains(&p.port) {
+                let s = format!("{name} :{}", p.port);
+                if !risky.contains(&s) {
+                    risky.push(s);
+                }
+            }
+        }
+        let worst = u.status();
+        let (verdict, col) = match worst {
+            Severity::Critical => ("Needs attention", t.danger),
+            Severity::Warning => ("Mostly fine", t.warn),
+            Severity::Info => ("Healthy", t.ok),
+        };
+        let mut parts: Vec<String> = vec![match services.len() {
+            0 => "no services listening".into(),
+            1 => "1 service running".into(),
+            n => format!("{n} services running"),
+        }];
+        if services.is_empty() {
+        } else if risky.is_empty() {
+            parts.push("nothing risky open to the internet".into());
+        } else {
+            parts.push(format!("open to the internet: {}", risky.join(", ")));
+        }
+        if let Some(d) = f.cert_days_left.filter(|d| *d < 14) {
+            parts.push(if d < 0 {
+                "TLS certificate expired".into()
+            } else {
+                format!("TLS certificate expires in {d} days")
+            });
+        }
+        if !f.failed_units.is_empty() {
+            parts.push(format!("{} crashed", f.failed_units.join(", ")));
+        }
+        let n = u.assessment.findings.len();
+        if n > 0 {
+            parts.push(format!(
+                "{n} thing{} to review",
+                if n == 1 { "" } else { "s" }
+            ));
+        }
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(14.))
+                .py(px(9.))
+                .rounded(px(10.))
+                .bg(col.opacity(if t.mode == Mode::Dark { 0.08 } else { 0.07 }))
+                .border_1()
+                .border_color(col.opacity(0.28))
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(col))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.ink)
+                        .child(verdict),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.5))
+                        .text_color(t.muted)
+                        .child(parts.join(" · ")),
+                ),
+        )
+    }
+
     fn service_board(&self) -> Div {
         let t = self.theme;
         let dark = t.mode == Mode::Dark;
@@ -1919,7 +2010,6 @@ impl Rackline {
         };
         let (col1, col2, public) = board_nodes(u);
         let listening = col1.iter().filter(|n| n.wired).count() + col2.len();
-        let region = region_of(u).unwrap_or_else(|| u.server.host.clone());
 
         let mut card = glass(&t)
             .flex_1()
@@ -1939,13 +2029,12 @@ impl Rackline {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().flex_1().child(eyebrow(&t, "SERVICE BOARD")))
+                    .child(div().flex_1().child(eyebrow(&t, "WHAT'S RUNNING")))
                     .child(
                         div()
-                            .font_family(MONO)
-                            .text_size(px(10.))
+                            .text_size(px(11.))
                             .text_color(t.faint)
-                            .child("what is listening · from the read-only scan"),
+                            .child("programs accepting connections, and who can reach them"),
                     ),
             );
 
@@ -1995,8 +2084,8 @@ impl Rackline {
         }
 
         let pill = match u.facts.fail2ban_active {
-            Some(true) => Some(("fail2ban on", c(GREEN))),
-            Some(false) if !public.is_empty() => Some(("no fail2ban", c(RED))),
+            Some(true) => Some(("Login guard on (fail2ban)", c(GREEN))),
+            Some(false) if !public.is_empty() => Some(("No login guard: fail2ban is off", c(RED))),
             _ => None,
         };
         let board = div()
@@ -2018,7 +2107,7 @@ impl Rackline {
                         .font_family(MONO)
                         .text_size(px(9.5))
                         .text_color(t.muted)
-                        .child("WAN"),
+                        .child("INTERNET"),
                 )
                 .child(
                     div()
@@ -2072,7 +2161,19 @@ impl Rackline {
                         .font_family(MONO)
                         .text_size(px(9.))
                         .text_color(t.faint)
-                        .child("localhost only"),
+                        .child("ONLY ON THIS SERVER"),
+                )
+            })
+            .when(col1.iter().any(|n| n.wired), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(relative(col1[0].x / BW))
+                        .top(relative((col1[0].y - 26.) / BH))
+                        .font_family(MONO)
+                        .text_size(px(9.))
+                        .text_color(t.faint)
+                        .child("REACHABLE FROM THE INTERNET"),
                 )
             })
             .children(col1.iter().map(|n| node_el(n, dark)))
@@ -2087,33 +2188,41 @@ impl Rackline {
                         .justify_center()
                         .text_size(px(12.))
                         .text_color(t.muted)
-                        .child("No listening TCP ports found. The scan reads them with ss."),
+                        .child("No programs seem to be accepting connections. If that looks wrong, the server may lack the ss tool (package iproute2)."),
                 )
             })
-            .child(
-                div()
-                    .absolute()
-                    .left(px(12.))
-                    .right(px(12.))
-                    .bottom(px(4.))
-                    .flex()
-                    .justify_between()
-                    .font_family(MONO)
-                    .text_size(px(9.))
-                    .text_color(hsla(
-                        0.,
-                        0.,
-                        if t.mode == Mode::Dark { 1. } else { 0. },
-                        0.18,
-                    ))
-                    .child(format!(
-                        "{} · {} · {} LISTENING",
-                        u.server.name.to_uppercase(),
-                        region.to_uppercase(),
-                        listening
-                    ))
-                    .child(format!("U{}", self.u_of(self.selected))),
-            );
+            .when(listening > 0, |d| {
+                let key = |col: Hsla, label: &'static str| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(div().size(px(6.)).rounded_full().bg(col))
+                        .child(label)
+                };
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .right(px(12.))
+                        .bottom(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .text_size(px(10.5))
+                        .text_color(t.muted)
+                        .child(key(c(RED), "Risky: anyone can connect"))
+                        .child(key(c(AMBER), "Website, meant to be public"))
+                        .child(key(c(GREEN), "Fine"))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_color(t.faint)
+                                .child(format!("{listening} listening")),
+                        ),
+                )
+            });
         card = card.child(board);
         card
     }
@@ -2286,12 +2395,19 @@ impl Rackline {
                 let bw = f32::from(b.size.width);
                 let bh = f32::from(b.size.height);
                 let p = |x: f32, y: f32| point(px(ox + x * bw), px(oy + bh - y * (bh - 6.) - 2.));
-                for k in 0..4 {
+                for k in 1..3 {
                     w.paint_quad(fill(
                         Bounds::new(
-                            point(px(ox + bw * k as f32 / 4.), px(oy)),
+                            point(px(ox + bw * k as f32 / 3.), px(oy)),
                             size(px(1.), px(bh)),
                         ),
+                        grid,
+                    ));
+                }
+                for y in [0., 0.5, 1.] {
+                    let q = p(0., y);
+                    w.paint_quad(fill(
+                        Bounds::new(point(px(ox), q.y), size(px(bw), px(1.))),
                         grid,
                     ));
                 }
@@ -2348,7 +2464,10 @@ impl Rackline {
             },
         );
         let span_min = HISTORY as f32 * 3. / 60.;
-        let legend = |sw: Div, label: &'static str| {
+        let mins = |m: f32| format!("{m:.1}").replace(".5", "½").replace(".0", "");
+        let now_cpu = hist.last().map(|h| h.0);
+        let now_net = hist.last().map(|h| h.1);
+        let legend = |sw: Div, label: String| {
             div()
                 .flex()
                 .items_center()
@@ -2357,6 +2476,13 @@ impl Rackline {
                 .text_color(t.muted)
                 .child(sw)
                 .child(label)
+        };
+        let axis = |s: &'static str| {
+            div()
+                .font_family(MONO)
+                .text_size(px(9.5))
+                .text_color(t.faint)
+                .child(s)
         };
         glass(&t)
             .flex_1()
@@ -2372,15 +2498,12 @@ impl Rackline {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .mb(px(4.))
                     .child(div().flex_1().child(eyebrow(
                         &t,
                         if u.is_demo() {
-                            "PULSE · DEMO".to_string()
+                            "ACTIVITY · DEMO DATA".to_string()
                         } else {
-                            format!("PULSE · LAST {span_min:.1} MIN")
-                                .replace(".5", "½")
-                                .replace(".0", "")
+                            format!("ACTIVITY · LAST {} MIN", mins(span_min))
                         },
                     )))
                     .child(legend(
@@ -2389,34 +2512,66 @@ impl Rackline {
                             linear_color_stop(c(0xFFD27A), 0.),
                             linear_color_stop(c(0xFF6A3D), 1.),
                         )),
-                        "CPU",
+                        match now_cpu {
+                            Some(v) => format!("CPU {v:.0}% now"),
+                            None => "CPU %".into(),
+                        },
                     ))
                     .child(legend(
                         div().w(px(10.)).h(px(2.)).bg(c(0x6CC4FF)),
-                        "Network",
+                        match now_net {
+                            Some(v) if !u.is_demo() => {
+                                format!("Network {}/s now", human_bytes(v as u64))
+                            }
+                            _ => "Network traffic".into(),
+                        },
                     )),
             )
-            .child(div().flex_1().min_h(px(40.)).child(chart.size_full()))
+            .child(
+                div()
+                    .mb(px(4.))
+                    .text_size(px(10.5))
+                    .text_color(t.faint)
+                    .child(match peak {
+                        Some(p) => format!(
+                            "How busy the processor is (0–100%), and data in + out. Busiest moment: {p:.0}% CPU."
+                        ),
+                        None => "How busy the processor is, sampled every 3 seconds once connected."
+                            .into(),
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(40.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .w(px(30.))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .items_end()
+                            .child(axis("100%"))
+                            .child(axis("50%"))
+                            .child(axis("0%")),
+                    )
+                    .child(div().flex_1().min_w_0().child(chart.size_full())),
+            )
             .child(
                 div()
                     .mt(px(4.))
+                    .pl(px(38.))
                     .flex()
                     .justify_between()
                     .font_family(MONO)
                     .text_size(px(10.))
                     .text_color(t.faint)
-                    .child(
-                        format!("−{span_min:.1}m")
-                            .replace(".5", "½")
-                            .replace(".0", ""),
-                    )
-                    .child(format!("−{:.1}m", span_min * 2. / 3.).replace(".0", ""))
-                    .child(format!("−{:.1}m", span_min / 3.).replace(".0", ""))
-                    .child(div().text_color(amber_text(&t)).child(
-                        peak.map_or("waiting for samples".to_string(), |p| {
-                            format!("peak {p:.0}% CPU")
-                        }),
-                    ))
+                    .child(format!("{} min ago", mins(span_min)))
+                    .child(format!("{} min ago", mins(span_min * 2. / 3.)))
+                    .child(format!("{} min ago", mins(span_min / 3.)))
                     .child("now"),
             )
     }
@@ -2448,7 +2603,7 @@ impl Rackline {
                             .bg(c(RED))
                             .shadow(vec![glow(c(RED), 8.)]),
                     )
-                    .child(div().flex_1().child(eyebrow(&t, "LIVE AUDIT")))
+                    .child(div().flex_1().child(eyebrow(&t, "WHAT RACKLINE DID")))
                     .child(
                         div()
                             .font_family(MONO)
@@ -2525,13 +2680,17 @@ impl Rackline {
             .as_ref()
             .and_then(|s| Some((s.mem_used?, s.mem_total?)))
             .map_or("of total RAM".into(), |(a, b)| {
-                format!("{} of {}", human_bytes(a), human_bytes(b))
+                format!("{} of {} RAM", human_bytes(a), human_bytes(b))
             });
         let disk_sub = st
             .as_ref()
             .and_then(|s| Some((s.disk_used?, s.disk_total?)))
-            .map_or("of the root disk".into(), |(a, b)| {
-                format!("{} free", human_bytes(b.saturating_sub(a)))
+            .map_or("of the main disk".into(), |(a, b)| {
+                format!(
+                    "{} free of {}",
+                    human_bytes(b.saturating_sub(a)),
+                    human_bytes(b)
+                )
             });
         let n = u.assessment.findings.len();
         let pct_text = |v: Option<f32>| v.map_or("--".to_string(), |v| format!("{v:.0}"));
@@ -2542,6 +2701,7 @@ impl Rackline {
             .flex_col()
             .gap(px(14.))
             .child(self.dash_header(cx))
+            .children(self.dash_summary())
             .child(
                 div()
                     .flex_1()
@@ -2558,7 +2718,7 @@ impl Rackline {
                             .gap(px(10.))
                             .child(gauge(
                                 &t,
-                                "MEMORY",
+                                "MEMORY IN USE",
                                 mem,
                                 pct_text(mem),
                                 "%",
@@ -2567,7 +2727,7 @@ impl Rackline {
                             ))
                             .child(gauge(
                                 &t,
-                                "DISK /",
+                                "DISK USED  ·  /",
                                 disk,
                                 pct_text(disk),
                                 "%",
@@ -2576,7 +2736,7 @@ impl Rackline {
                             ))
                             .child(gauge(
                                 &t,
-                                "SECURITY",
+                                "SECURITY SCORE",
                                 scanned.then_some(u.assessment.score as f32),
                                 if scanned {
                                     u.assessment.score.to_string()
@@ -2585,7 +2745,7 @@ impl Rackline {
                                 },
                                 "/100",
                                 if scanned {
-                                    format!("{n} to review")
+                                    format!("higher is better · {n} to review")
                                 } else {
                                     "not scanned yet".into()
                                 },
@@ -2600,7 +2760,7 @@ impl Rackline {
             )
             .child(
                 div()
-                    .h(px(150.))
+                    .h(px(166.))
                     .flex_none()
                     .flex()
                     .gap(px(14.))
