@@ -1,0 +1,12 @@
+[package]
+name = "rackline-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Import servers from ~/.ssh/config and known_hosts. Read-only; never touches private keys."
+
+[dependencies]
+rackline-core.workspace = true
+
+[lints]
+workspace = true

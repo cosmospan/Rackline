@@ -1,0 +1,12 @@
+[package]
+name = "rackline-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rackline domain model: servers, facts gathered over SSH, findings and the security score."
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

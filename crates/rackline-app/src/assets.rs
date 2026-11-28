@@ -1,0 +1,66 @@
+//! Assets compiled into the binary: the few Lucide icons we use and Geist.
+//! Nothing is loaded from the network or from disk at runtime.
+
+use std::borrow::Cow;
+
+use gpui_kit::{AssetSource, Result, SharedString};
+
+macro_rules! icons {
+    ($($name:literal),* $(,)?) => {
+        const ICONS: &[(&str, &[u8])] = &[
+            $((concat!("icons/", $name, ".svg"), include_bytes!(concat!("../assets/icons/", $name, ".svg"))),)*
+        ];
+    };
+}
+
+icons!(
+    "server",
+    "square-terminal",
+    "folder-tree",
+    "shield-half",
+    "container",
+    "cable",
+    "scroll-text",
+    "sun",
+    "moon",
+    "monitor",
+    "search",
+    "key-round",
+    "lock",
+    "bot",
+    "database-backup",
+    "package-check",
+    "chevron-right",
+    "rows-3",
+    "plug-zap",
+    "shield-check",
+    "arrow-down-wide-narrow",
+);
+
+pub const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
+    include_bytes!("../assets/fonts/Geist-Medium.ttf"),
+    include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
+    include_bytes!("../assets/fonts/GeistMono-SemiBold.ttf"),
+];
+
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICONS
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, b)| Cow::Borrowed(*b)))
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(ICONS
+            .iter()
+            .filter(|(p, _)| p.starts_with(path))
+            .map(|(p, _)| (*p).into())
+            .collect())
+    }
+}

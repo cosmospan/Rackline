@@ -1,0 +1,21 @@
+[package]
+name = "rackline-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Encrypted local vault for Rackline: Argon2id + XChaCha20-Poly1305."
+
+[dependencies]
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
