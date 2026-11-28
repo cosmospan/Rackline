@@ -6,7 +6,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/OWNER/rackline"
+repository = "https://github.com/cosmospan/Rackline"
 rust-version = "1.85"
 
 [workspace.dependencies]
