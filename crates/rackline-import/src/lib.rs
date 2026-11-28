@@ -172,6 +172,20 @@ pub struct KnownHost {
     pub revoked: bool,
 }
 
+/// `ssh-ed25519` → `ed25519`, `sk-ssh-ed25519@openssh.com` → `ed25519-sk`.
+pub fn short_kind(kind: &str) -> String {
+    let k = kind.trim_end_matches("@openssh.com");
+    if let Some(rest) = k.strip_prefix("sk-ssh-") {
+        return format!("{rest}-sk");
+    }
+    if let Some(rest) = k.strip_prefix("sk-ecdsa-sha2-") {
+        return format!("ecdsa-{rest}-sk");
+    }
+    k.trim_start_matches("ssh-")
+        .trim_start_matches("ecdsa-sha2-")
+        .to_string()
+}
+
 /// Parse `known_hosts`. Malformed lines are skipped, never guessed at.
 pub fn parse_known_hosts(text: &str) -> Vec<KnownHost> {
     text.lines()
@@ -334,5 +348,12 @@ garbage
         assert_eq!(k[0].hosts, ["49.12.0.10", "prod-api-01"]);
         assert!(k[1].hashed && k[1].hosts == ["|1|abc=|def="]);
         assert!(k[2].revoked);
+    }
+    #[test]
+    fn key_kinds_are_short() {
+        assert_eq!(short_kind("ssh-ed25519"), "ed25519");
+        assert_eq!(short_kind("sk-ssh-ed25519@openssh.com"), "ed25519-sk");
+        assert_eq!(short_kind("ssh-rsa"), "rsa");
+        assert_eq!(short_kind("ecdsa-sha2-nistp256"), "nistp256");
     }
 }

@@ -109,6 +109,8 @@ impl Rackline {
             return;
         }
         self.live.insert(ix, Live::new());
+        // Locking the vault bumps the epoch; tasks from before then stop.
+        let ep = self.epoch;
         let server = self.fleet[ix].server.clone();
         let known = self.known.clone();
         cx.spawn(async move |this, cx| {
@@ -120,16 +122,24 @@ impl Rackline {
                 Ok(Err(e)) => {
                     let msg = e.to_string();
                     let _ = this.update(cx, |this, cx| {
+                        if this.epoch != ep {
+                            return;
+                        }
                         if let Some(l) = this.live.get_mut(&ix) {
                             l.link = Link::Failed(msg.clone());
                         }
-                        this.fleet[ix].scan = Scan::Failed(msg);
+                        if let Some(u) = this.fleet.get_mut(ix) {
+                            u.scan = Scan::Failed(msg);
+                        }
                         cx.notify();
                     });
                     return;
                 }
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| {
+                        if this.epoch != ep {
+                            return;
+                        }
                         if let Some(l) = this.live.get_mut(&ix) {
                             l.link = Link::Failed(e.to_string());
                         }
@@ -138,7 +148,10 @@ impl Rackline {
                     return;
                 }
             };
-            let _ = this.update(cx, |this, cx| {
+            let current = this.update(cx, |this, cx| {
+                if this.epoch != ep {
+                    return false;
+                }
                 if let Some(l) = this.live.get_mut(&ix) {
                     l.link = Link::Up;
                     l.conn = Some(conn.clone());
@@ -146,14 +159,27 @@ impl Rackline {
                 }
                 this.on_connected(ix, cx);
                 cx.notify();
+                true
             });
+            if !matches!(current, Ok(true)) {
+                let c = conn.clone();
+                rt().spawn(async move { c.close().await });
+                return;
+            }
 
             // The read-only scan, then stats every few seconds.
             let c = conn.clone();
             if let Ok(Ok(facts)) = rt().spawn(async move { c.probe().await }).await {
                 let _ = this.update(cx, |this, cx| {
-                    this.fleet[ix].scanned(facts);
-                    let n = this.fleet[ix].assessment.findings.len();
+                    if this.epoch != ep {
+                        return;
+                    }
+                    let Some(u) = this.fleet.get_mut(ix) else {
+                        return;
+                    };
+                    u.scanned(facts);
+                    let n = u.assessment.findings.len();
+                    this.last_scan = Some(Instant::now());
                     if let Some(l) = this.live.get_mut(&ix) {
                         l.log(format!("Read-only scan · {n} to review"));
                     }
@@ -182,6 +208,9 @@ impl Rackline {
                 prev = Some((s, at));
                 let alive = this
                     .update(cx, |this, cx| {
+                        if this.epoch != ep {
+                            return false;
+                        }
                         let Some(l) = this.live.get_mut(&ix) else {
                             return false;
                         };

@@ -27,6 +27,8 @@ pub struct Theme {
     pub warn: Hsla,
     pub danger: Hsla,
     pub ember: Hsla,
+    /// 1 = full glow, 0.5 subtle, 0 off (Settings → Glow and motion).
+    pub glow: f32,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -53,6 +55,7 @@ impl Theme {
             warn: c(0xFFB224),
             danger: c(0xFF6369),
             ember: c(0xFF6A3D),
+            glow: 1.,
         }
     }
 
@@ -72,6 +75,7 @@ impl Theme {
             warn: c(0xB98900),
             danger: c(0xE5484D),
             ember: c(0xF0582A),
+            glow: 1.,
         }
     }
 }

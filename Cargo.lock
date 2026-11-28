@@ -6131,7 +6131,11 @@ dependencies = [
  "rackline-core",
  "rackline-import",
  "rackline-ssh",
+ "rackline-vault",
+ "serde",
+ "serde_json",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

@@ -1,11 +1,15 @@
 //! Rackline: a native, agentless VPS manager.
 
 mod assets;
+mod field;
 mod fleet;
+mod gate;
 mod live;
 mod rack;
 mod screens;
 mod server;
+mod settings;
+mod store;
 mod term;
 mod theme;
 
@@ -18,6 +22,7 @@ use rackline_core::{Backups, Severity};
 
 use fleet::Unit;
 use rack::{faceplate, led, sev_color, RACK_U};
+use store::ThemePref;
 use theme::{Mode, Theme, MONO, SANS};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,6 +31,12 @@ pub enum Screen {
     Dashboard,
     Terminal,
     Files,
+    Security,
+    Pins,
+    Backups,
+    Keys,
+    Agent,
+    Settings,
 }
 
 pub struct Rackline {
@@ -40,6 +51,25 @@ pub struct Rackline {
     term_size: (usize, usize),
     /// Width of one terminal cell, measured from the font.
     cell_w: f32,
+    phase: gate::Phase,
+    /// The unlocked vault's key. `None` while locked, and in the demo.
+    session: Option<std::sync::Arc<rackline_vault::Session>>,
+    data: store::VaultData,
+    fields: HashMap<field::FieldId, field::Field>,
+    welcome: Option<gate::Welcome>,
+    unlocking: bool,
+    unlock_err: Option<String>,
+    failed_unlocks: u32,
+    locked_at: Option<String>,
+    last_active: std::time::Instant,
+    /// Bumped on lock so background tasks from before then stop.
+    epoch: u64,
+    /// One-line message shown at the bottom of the window.
+    toast: Option<String>,
+    /// The OS light/dark setting, for "Match system".
+    system_mode: Mode,
+    /// When the last read-only scan finished.
+    last_scan: Option<std::time::Instant>,
 }
 
 const RAIL: &[&str] = &[
@@ -84,9 +114,40 @@ impl Rackline {
         } else {
             Theme::dark()
         };
+        use field::{Field, FieldId as F};
+        let demo = std::env::var("RACKLINE_DEMO").is_ok_and(|v| v == "1");
+        let phase = if demo {
+            gate::Phase::Open
+        } else if store::vault_exists() {
+            gate::Phase::Locked
+        } else {
+            gate::Phase::Welcome
+        };
+        let mut fields = HashMap::new();
+        for (id, ph, masked) in [
+            (F::Unlock, "Type your master password", true),
+            (F::NewPassword, "At least 12 characters", true),
+            (F::ConfirmPassword, "The same again", true),
+            (F::ImportFilter, "Filter hosts", false),
+            (F::RackFilter, "Filter servers", false),
+            (
+                F::AgentAsk,
+                "Ask a follow-up, or say \u{201c}stop\u{201d}…",
+                false,
+            ),
+            (F::AgentKey, "API key", true),
+            (F::AgentModel, "Model name", false),
+            (F::AddHost, "203.0.113.42", false),
+            (F::AddUser, "root", false),
+            (F::AddName, "new-server", false),
+            (F::TunnelLocal, "5432", false),
+            (F::TunnelRemote, "localhost:5432", false),
+        ] {
+            fields.insert(id, Field::new(cx, ph, masked));
+        }
         let mut this = Self {
             theme,
-            fleet: fleet::from_ssh_config().unwrap_or_else(fleet::demo),
+            fleet: if demo { fleet::demo() } else { vec![] },
             selected: 0,
             screen: Screen::Rack,
             live: HashMap::new(),
@@ -94,7 +155,22 @@ impl Rackline {
             term_focus: cx.focus_handle(),
             term_size: (100, 30),
             cell_w: 0.,
+            welcome: (phase == gate::Phase::Welcome).then(gate::Welcome::scan),
+            phase,
+            session: None,
+            data: store::VaultData::default(),
+            fields,
+            unlocking: false,
+            unlock_err: None,
+            failed_unlocks: 0,
+            locked_at: None,
+            last_active: std::time::Instant::now(),
+            epoch: 0,
+            toast: None,
+            system_mode: Mode::Dark,
+            last_scan: None,
         };
+        Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
         for ix in 0..this.fleet.len() {
             this.ensure_live(ix, cx);
@@ -104,9 +180,19 @@ impl Rackline {
                 "dashboard" => Screen::Dashboard,
                 "terminal" => Screen::Terminal,
                 "files" => Screen::Files,
+                "security" => Screen::Security,
+                "pins" => Screen::Pins,
+                "backups" => Screen::Backups,
+                "keys" => Screen::Keys,
+                "agent" => Screen::Agent,
+                "settings" => Screen::Settings,
                 _ => Screen::Rack,
             };
         }
+        if mode.as_deref() == Some("light") {
+            this.data.settings.theme = ThemePref::Light;
+        }
+        this.apply_settings();
         this
     }
 
@@ -122,13 +208,14 @@ impl Rackline {
             }
             Screen::Files => self.open_files(ix, cx),
             Screen::Dashboard => self.ensure_live(ix, cx),
-            Screen::Rack => {}
+            _ => {}
         }
         cx.notify();
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        let pref = self.data.settings.theme;
         let opt = |id: &'static str, name: &'static str, on: bool| {
             div()
                 .id(id)
@@ -215,25 +302,24 @@ impl Rackline {
                     .border_1()
                     .border_color(t.glass_line)
                     .child(
-                        opt("t-light", "sun", t.mode == Mode::Light).on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.theme = Theme::light();
-                                cx.notify();
-                            },
+                        opt("t-light", "sun", pref == ThemePref::Light).on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| this.set_theme(ThemePref::Light, cx),
                         )),
                     )
                     .child(
-                        opt("t-dark", "moon", t.mode == Mode::Dark).on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.theme = Theme::dark();
-                                cx.notify();
-                            },
+                        opt("t-dark", "moon", pref == ThemePref::Dark).on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| this.set_theme(ThemePref::Dark, cx),
                         )),
                     )
-                    .child(opt("t-sys", "monitor", false)),
+                    .child(opt("t-sys", "monitor", pref == ThemePref::System).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_theme(ThemePref::System, cx)
+                        }),
+                    )),
             )
-            .child(
+            .child(if self.session.is_some() {
                 div()
+                    .id("vault-pill")
                     .h(px(26.))
                     .px(px(10.))
                     .rounded_full()
@@ -245,9 +331,27 @@ impl Rackline {
                     .gap(px(6.))
                     .text_size(px(11.5))
                     .text_color(t.ok)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.lock(cx)))
                     .child(icon("shield-check", 13., t.ok))
-                    .child("Vault unlocked · locks in 14m"),
-            )
+                    .child(format!("Vault unlocked · locks in {}m", self.lock_in_min()))
+            } else {
+                div()
+                    .id("vault-pill")
+                    .h(px(26.))
+                    .px(px(10.))
+                    .rounded_full()
+                    .bg(t.accent.opacity(0.1))
+                    .border_1()
+                    .border_color(t.accent.opacity(0.35))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(11.5))
+                    .text_color(t.accent)
+                    .child(icon("sparkles", 13., t.accent))
+                    .child("Demo rack · nothing is saved")
+            })
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -455,7 +559,7 @@ impl Rackline {
                             .text_size(px(10.))
                             .text_color(t.muted)
                             .child(led(t.ok, 6.))
-                            .child("CHECKED OVER SSH 40 S AGO · NOTHING INSTALLED ON YOUR SERVERS"),
+                            .child(self.scan_line()),
                     )
                     .child(
                         div()
@@ -646,7 +750,7 @@ impl Rackline {
         let n = self.fleet.len();
         let mut meta = format!("{n} server{}", if n == 1 { "" } else { "s" });
         if providers.is_empty() {
-            meta.push_str(" · from ~/.ssh/config · read-only checks");
+            meta.push_str(" · read-only checks");
         } else {
             meta.push_str(&format!(
                 " · {} providers · {} regions",
@@ -1073,6 +1177,39 @@ impl Rackline {
 
 impl Render for Rackline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sys = match window.appearance() {
+            WindowAppearance::Light | WindowAppearance::VibrantLight => Mode::Light,
+            _ => Mode::Dark,
+        };
+        if sys != self.system_mode {
+            self.system_mode = sys;
+            self.apply_settings();
+        }
+        let body = match self.phase {
+            gate::Phase::Locked => self.lock_screen(window, cx),
+            gate::Phase::Welcome => self.welcome_screen(window, cx),
+            gate::Phase::Open => self.app_screen(window, cx),
+        };
+        div()
+            .size_full()
+            .font_family(SANS)
+            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, _| this.touch()))
+            .capture_key_down(cx.listener(|this, _: &KeyDownEvent, _, _| this.touch()))
+            .child(body)
+    }
+}
+
+impl Rackline {
+    fn app_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.fleet.is_empty()
+            && matches!(
+                self.screen,
+                Screen::Dashboard | Screen::Terminal | Screen::Files | Screen::Pins
+            )
+        {
+            self.screen = Screen::Rack;
+        }
+        self.selected = self.selected.min(self.fleet.len().saturating_sub(1));
         let t = self.theme;
         let page: AnyElement = match self.screen {
             Screen::Rack => div()
@@ -1092,8 +1229,12 @@ impl Render for Rackline {
             Screen::Dashboard => self.dashboard(cx).into_any_element(),
             Screen::Terminal => self.terminal(window, cx).into_any_element(),
             Screen::Files => self.files_screen(cx).into_any_element(),
+            other => self.todo_screen(other),
         };
-        let with_sidebar = self.screen != Screen::Rack;
+        let with_sidebar = matches!(
+            self.screen,
+            Screen::Dashboard | Screen::Terminal | Screen::Files
+        );
         let (pad_x, pad_t, pad_b) = if with_sidebar {
             (26., 22., 20.)
         } else {
@@ -1146,6 +1287,35 @@ impl Render for Rackline {
                             .child(page),
                     ),
             )
+            .into_any_element()
+    }
+
+    /// "CHECKED OVER SSH 40 S AGO · …" from the real scan time.
+    pub fn scan_line(&self) -> String {
+        let tail = "NOTHING INSTALLED ON YOUR SERVERS";
+        if self.fleet.iter().all(|u| u.is_demo()) && !self.fleet.is_empty() {
+            return format!("DEMO DATA · {tail}");
+        }
+        match self.last_scan {
+            Some(at) => {
+                let s = at.elapsed().as_secs();
+                let ago = if s < 60 {
+                    format!("{s} S")
+                } else {
+                    format!("{} MIN", s / 60)
+                };
+                format!("CHECKED OVER SSH {ago} AGO · {tail}")
+            }
+            None if self.fleet.is_empty() => format!("EMPTY RACK · {tail}"),
+            None => format!("CHECKING OVER SSH · {tail}"),
+        }
+    }
+
+    fn todo_screen(&self, s: Screen) -> AnyElement {
+        div()
+            .text_color(self.theme.muted)
+            .child(format!("{s:?}"))
+            .into_any_element()
     }
 }
 

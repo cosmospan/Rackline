@@ -147,37 +147,9 @@ pub fn seal_bytes(password: &[u8], plaintext: &[u8], p: KdfParams) -> Result<Vec
 
 /// Decrypt a sealed vault blob. The returned buffer wipes itself on drop.
 pub fn open_bytes(password: &[u8], blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultError> {
-    if blob.len() < HEADER_LEN + 16 {
-        return Err(VaultError::Truncated);
-    }
-    if &blob[..8] != MAGIC {
-        return Err(VaultError::BadMagic);
-    }
-    if blob[8] != VERSION {
-        return Err(VaultError::UnsupportedVersion(blob[8]));
-    }
-    let u32_at = |i: usize| u32::from_le_bytes(blob[i..i + 4].try_into().expect("4 bytes"));
-    let p = KdfParams {
-        m_cost_kib: u32_at(9),
-        t_cost: u32_at(13),
-        p_cost: u32_at(17),
-    };
-    p.validate()?;
-    let salt = &blob[21..21 + SALT_LEN];
-    let nonce = &blob[21 + SALT_LEN..HEADER_LEN];
-
-    let key = derive_key(password, salt, p)?;
-    let cipher = XChaCha20Poly1305::new(key.0.as_ref().into());
-    let pt = cipher
-        .decrypt(
-            XNonce::from_slice(nonce),
-            Payload {
-                msg: &blob[HEADER_LEN..],
-                aad: &blob[..HEADER_LEN],
-            },
-        )
-        .map_err(|_| VaultError::Decrypt)?;
-    Ok(Zeroizing::new(pt))
+    let (p, salt, nonce) = parse_header(blob)?;
+    let key = derive_key(password, &salt, p)?;
+    decrypt_with(&key, blob, &nonce)
 }
 
 /// Serialize a value to JSON and seal it.
@@ -194,15 +166,17 @@ pub fn open<T: DeserializeOwned>(password: &[u8], blob: &[u8]) -> Result<T, Vaul
     Ok(serde_json::from_slice(&pt)?)
 }
 
-/// Write a sealed vault to disk atomically (temp file, fsync, rename) with
-/// owner-only permissions on Unix.
-pub fn save_file<T: Serialize>(
-    path: &Path,
-    password: &[u8],
-    value: &T,
-    p: KdfParams,
-) -> Result<(), VaultError> {
-    let blob = seal(password, value, p)?;
+/// Write bytes atomically (temp file, fsync, rename) with owner-only
+/// permissions on Unix. The parent folder is created if missing.
+fn write_atomic(path: &Path, blob: &[u8]) -> Result<(), VaultError> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        }
+    }
     let tmp = path.with_extension("tmp");
     {
         let mut opts = fs::OpenOptions::new();
@@ -213,17 +187,154 @@ pub fn save_file<T: Serialize>(
             opts.mode(0o600);
         }
         let mut f = opts.open(&tmp)?;
-        f.write_all(&blob)?;
+        f.write_all(blob)?;
         f.sync_all()?;
     }
     fs::rename(&tmp, path)?;
     Ok(())
 }
 
+/// Write a sealed vault to disk atomically (temp file, fsync, rename) with
+/// owner-only permissions on Unix.
+pub fn save_file<T: Serialize>(
+    path: &Path,
+    password: &[u8],
+    value: &T,
+    p: KdfParams,
+) -> Result<(), VaultError> {
+    let blob = seal(password, value, p)?;
+    write_atomic(path, &blob)
+}
+
 /// Read and open a vault file from disk.
 pub fn load_file<T: DeserializeOwned>(path: &Path, password: &[u8]) -> Result<T, VaultError> {
     let blob = fs::read(path)?;
     open(password, &blob)
+}
+
+/// An unlocked vault. It holds the derived key, never the password, so the
+/// app can save changes without asking again. Dropping it wipes the key.
+pub struct Session {
+    key: Key,
+    salt: [u8; SALT_LEN],
+    params: KdfParams,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Session(..)")
+    }
+}
+
+impl Session {
+    /// Start a new vault: fresh random salt, key derived from `password`.
+    pub fn create(password: &[u8], p: KdfParams) -> Result<Self, VaultError> {
+        p.validate()?;
+        let mut salt = [0u8; SALT_LEN];
+        OsRng.fill_bytes(&mut salt);
+        let key = derive_key(password, &salt, p)?;
+        Ok(Self {
+            key,
+            salt,
+            params: p,
+        })
+    }
+
+    /// Open a sealed blob and keep the key for later saves.
+    pub fn open<T: DeserializeOwned>(
+        password: &[u8],
+        blob: &[u8],
+    ) -> Result<(Self, T), VaultError> {
+        let (p, salt, nonce) = parse_header(blob)?;
+        let key = derive_key(password, &salt, p)?;
+        let pt = decrypt_with(&key, blob, &nonce)?;
+        let value = serde_json::from_slice(&pt)?;
+        Ok((
+            Self {
+                key,
+                salt,
+                params: p,
+            },
+            value,
+        ))
+    }
+
+    /// Open a vault file from disk.
+    pub fn open_file<T: DeserializeOwned>(
+        path: &Path,
+        password: &[u8],
+    ) -> Result<(Self, T), VaultError> {
+        let blob = fs::read(path)?;
+        Self::open(password, &blob)
+    }
+
+    /// Seal a value with the held key and a fresh nonce.
+    pub fn seal<T: Serialize>(&self, value: &T) -> Result<Vec<u8>, VaultError> {
+        let mut json = serde_json::to_vec(value)?;
+        let mut nonce = [0u8; NONCE_LEN];
+        OsRng.fill_bytes(&mut nonce);
+        let cipher = XChaCha20Poly1305::new(self.key.0.as_ref().into());
+        let aad = header(self.params, &self.salt, &nonce);
+        let ct = cipher.encrypt(
+            XNonce::from_slice(&nonce),
+            Payload {
+                msg: &json,
+                aad: &aad,
+            },
+        );
+        json.zeroize();
+        let mut out = aad;
+        out.extend_from_slice(&ct.map_err(|_| VaultError::Decrypt)?);
+        Ok(out)
+    }
+
+    /// Seal and write atomically with owner-only permissions.
+    pub fn save_file<T: Serialize>(&self, path: &Path, value: &T) -> Result<(), VaultError> {
+        let blob = self.seal(value)?;
+        write_atomic(path, &blob)
+    }
+}
+
+type Header = (KdfParams, [u8; SALT_LEN], [u8; NONCE_LEN]);
+
+fn parse_header(blob: &[u8]) -> Result<Header, VaultError> {
+    if blob.len() < HEADER_LEN + 16 {
+        return Err(VaultError::Truncated);
+    }
+    if &blob[..8] != MAGIC {
+        return Err(VaultError::BadMagic);
+    }
+    if blob[8] != VERSION {
+        return Err(VaultError::UnsupportedVersion(blob[8]));
+    }
+    let u32_at = |i: usize| u32::from_le_bytes(blob[i..i + 4].try_into().expect("4 bytes"));
+    let p = KdfParams {
+        m_cost_kib: u32_at(9),
+        t_cost: u32_at(13),
+        p_cost: u32_at(17),
+    };
+    p.validate()?;
+    let salt: [u8; SALT_LEN] = blob[21..21 + SALT_LEN].try_into().expect("salt");
+    let nonce: [u8; NONCE_LEN] = blob[21 + SALT_LEN..HEADER_LEN].try_into().expect("nonce");
+    Ok((p, salt, nonce))
+}
+
+fn decrypt_with(
+    key: &Key,
+    blob: &[u8],
+    nonce: &[u8; NONCE_LEN],
+) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+    let cipher = XChaCha20Poly1305::new(key.0.as_ref().into());
+    let pt = cipher
+        .decrypt(
+            XNonce::from_slice(nonce),
+            Payload {
+                msg: &blob[HEADER_LEN..],
+                aad: &blob[..HEADER_LEN],
+            },
+        )
+        .map_err(|_| VaultError::Decrypt)?;
+    Ok(Zeroizing::new(pt))
 }
 
 #[cfg(test)]
@@ -323,5 +434,22 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+
+    #[test]
+    fn session_saves_without_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub/vault.rackline");
+        let s = Session::create(b"pw", P).unwrap();
+        s.save_file(&path, &sample()).unwrap();
+        let (s2, back): (Session, Secrets) = Session::open_file(&path, b"pw").unwrap();
+        assert_eq!(back, sample());
+        // A re-save under the held key opens with the same password,
+        // and a fresh nonce makes each blob different.
+        let a = s2.seal(&sample()).unwrap();
+        let b = s2.seal(&sample()).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(open::<Secrets>(b"pw", &a).unwrap(), sample());
+        assert!(Session::open::<Secrets>(b"nope", &a).is_err());
     }
 }

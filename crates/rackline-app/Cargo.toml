@@ -13,6 +13,10 @@ jiff = "1"
 rackline-core.workspace = true
 rackline-import.workspace = true
 rackline-ssh.workspace = true
+rackline-vault.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
 tokio.workspace = true
 
 [lints]

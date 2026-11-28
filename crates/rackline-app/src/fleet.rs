@@ -1,8 +1,8 @@
 //! The fleet shown in the rack.
 //!
-//! Servers come from `~/.ssh/config` and are scanned over SSH when the app
-//! starts. With no config (or `RACKLINE_DEMO=1`) the rack shows a demo fleet,
-//! the same six servers as the design, assessed by `rackline-core`.
+//! Servers come from the vault (imported from `~/.ssh/config` on first run)
+//! and are scanned over SSH once it is unlocked. `RACKLINE_DEMO=1` shows a
+//! demo fleet instead, the same six servers as the design.
 
 use rackline_core::{assess, Assessment, Backups, Facts, Login, OpenPort, Server, Severity};
 
@@ -57,33 +57,27 @@ impl Unit {
     }
 }
 
-/// Servers from `~/.ssh/config`, in file order, or `None` when there are none
-/// (or the demo was asked for).
-pub fn from_ssh_config() -> Option<Vec<Unit>> {
-    if std::env::var("RACKLINE_DEMO").is_ok_and(|v| v == "1") {
-        return None;
+/// Units for servers loaded from the vault, all waiting for their first scan.
+pub fn from_servers(servers: &[Server]) -> Vec<Unit> {
+    servers.iter().cloned().map(pending).collect()
+}
+
+/// A freshly added server that has not been scanned yet.
+pub fn pending(server: Server) -> Unit {
+    Unit {
+        server,
+        facts: Facts::default(),
+        assessment: Assessment {
+            score: 0,
+            findings: vec![],
+        },
+        height_u: 1,
+        scan: Scan::Pending,
+        cpu_pct: None,
+        model: None,
+        drives: 2,
+        slot_vent: false,
     }
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    let text = std::fs::read_to_string(std::path::Path::new(&home).join(".ssh/config")).ok()?;
-    let units: Vec<Unit> = rackline_import::parse_ssh_config(&text)
-        .into_iter()
-        .filter(|c| c.selected)
-        .map(|c| Unit {
-            server: c.server,
-            facts: Facts::default(),
-            assessment: Assessment {
-                score: 0,
-                findings: vec![],
-            },
-            height_u: 1,
-            scan: Scan::Pending,
-            cpu_pct: None,
-            model: None,
-            drives: 2,
-            slot_vent: false,
-        })
-        .collect();
-    (!units.is_empty()).then_some(units)
 }
 
 fn port(p: u16, public: bool, name: &str) -> OpenPort {
