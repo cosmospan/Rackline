@@ -1,8 +1,9 @@
 name: Release
 
 # Push a tag like v0.1.0 to build installers for macOS, Windows and Linux
-# and attach them to a draft GitHub release with checksums. Publish the
-# draft by hand once the assets look right.
+# and attach them to a draft GitHub release with checksums. Or run it by
+# hand on a branch with a tag name: the release then creates that tag on
+# the commit that was built. Publish the draft once the assets look right.
 
 on:
   push:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build, for example v0.1.0"
+        description: "Tag to release, for example v0.1.0 (created on the chosen branch if it doesn't exist)"
         required: true
 
 permissions:
@@ -24,8 +25,6 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -60,8 +59,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p rackline
@@ -85,8 +82,6 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: System libraries
@@ -119,8 +114,6 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -138,5 +131,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --draft --title "Rackline $TAG" --notes-file "$NOTES"
+            gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "Rackline $TAG" --notes-file "$NOTES"
           fi
