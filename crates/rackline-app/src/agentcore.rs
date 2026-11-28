@@ -820,8 +820,8 @@ pub fn audit_broken(log: &[AuditEntry]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        api_of, audit_broken, audit_hash, check_endpoint, clip, judge, kill_script, kinds, mask,
-        parse_plan, shq, wrap_killable, Api, AuditEntry, Gate, Kind, MASK,
+        api_of, audit_broken, audit_hash, check_endpoint, clip, judge, kinds, mask, parse_plan,
+        Api, AuditEntry, Gate, Kind, MASK,
     };
     use crate::store::AgentSettings;
 
@@ -975,6 +975,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn killable_runs_and_dies() {
+        use super::{kill_script, shq, wrap_killable};
         use std::process::Command;
         let id = format!("test{}", std::process::id());
         let tmp = std::env::temp_dir();
