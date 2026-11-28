@@ -52,6 +52,8 @@ pub struct Rackline {
     live: HashMap<usize, live::Live>,
     known: Vec<rackline_import::KnownHost>,
     term_focus: FocusHandle,
+    /// Holds focus when nothing else does, so app shortcuts still reach us.
+    root_focus: FocusHandle,
     /// Columns and rows that fit the terminal panel.
     term_size: (usize, usize),
     /// Width of one terminal cell, measured from the font.
@@ -93,6 +95,10 @@ pub struct Rackline {
     /// The backup audit, per server, and when it last ran.
     backups: HashMap<usize, backups::BackupScan>,
     backups_at: Option<std::time::Instant>,
+    /// Settings page in view, and the password change state.
+    settings_tab: settings::SettingsTab,
+    pw_msg: Option<(bool, String)>,
+    pw_busy: bool,
 }
 
 const RAIL: &[&str] = &[
@@ -149,6 +155,7 @@ impl Rackline {
         let mut fields = HashMap::new();
         for (id, ph, masked) in [
             (F::Unlock, "Type your master password", true),
+            (F::OldPassword, "Your current master password", true),
             (F::NewPassword, "At least 12 characters", true),
             (F::ConfirmPassword, "The same again", true),
             (F::ImportFilter, "Filter hosts", false),
@@ -176,6 +183,7 @@ impl Rackline {
             live: HashMap::new(),
             known: live::known_hosts(),
             term_focus: cx.focus_handle(),
+            root_focus: cx.focus_handle(),
             term_size: (100, 30),
             cell_w: 0.,
             welcome: (phase == gate::Phase::Welcome).then(gate::Welcome::scan),
@@ -203,6 +211,9 @@ impl Rackline {
             revoked: vec![],
             backups: HashMap::new(),
             backups_at: None,
+            settings_tab: Default::default(),
+            pw_msg: None,
+            pw_busy: false,
         };
         Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
@@ -1299,12 +1310,22 @@ impl Render for Rackline {
             gate::Phase::Welcome => self.welcome_screen(window, cx),
             gate::Phase::Open => self.app_screen(window, cx),
         };
+        // Focus can be left on a view that is gone; take it back so keys land.
+        if !self.root_focus.contains_focused(window, cx) {
+            self.root_focus.focus(window, cx);
+        }
         div()
             .size_full()
+            .track_focus(&self.root_focus)
             .font_family(SANS)
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, _| this.touch()))
-            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.touch();
+                if this.on_shortcut(ev, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 // Escape closes the command preview wherever focus is.
                 if ev.keystroke.key == "escape" && this.preview.is_some() {
                     this.preview = None;
@@ -1352,6 +1373,7 @@ impl Rackline {
             Screen::Security => self.security_screen(window, cx),
             Screen::Keys => self.keys_screen(cx),
             Screen::Backups => self.backups_screen(cx),
+            Screen::Settings => self.settings_screen(window, cx),
             other => self.todo_screen(other),
         };
         let sidebar: Option<AnyElement> = match self.screen {
@@ -1360,6 +1382,7 @@ impl Rackline {
             }
             Screen::Security => Some(self.security_sidebar(cx)),
             Screen::Keys => Some(self.keys_sidebar(cx)),
+            Screen::Settings => Some(self.settings_sidebar(cx)),
             _ => None,
         };
         let with_sidebar = self.screen != Screen::Rack;

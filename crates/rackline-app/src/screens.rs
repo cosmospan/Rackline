@@ -10,9 +10,6 @@ use crate::term::{key_bytes, Palette};
 use crate::theme::{Mode, Theme, MONO};
 use crate::{icon, Rackline, Screen};
 
-pub const TERM_FONT: f32 = 13.;
-pub const TERM_LINE: f32 = 18.;
-
 fn hex(c: u32) -> Hsla {
     rgb(c).into()
 }
@@ -237,18 +234,17 @@ impl Rackline {
 
     /// Terminal grid size that fits the window.
     pub fn fit_terminal(&mut self, window: &mut Window) {
-        if self.cell_w <= 0. {
-            let ts = window.text_system();
-            let id = ts.resolve_font(&font(MONO));
-            self.cell_w = ts.ch_width(id, px(TERM_FONT)).map(f32::from).unwrap_or(7.8);
-        }
+        let (tf, tl) = self.term_px();
+        let ts = window.text_system();
+        let id = ts.resolve_font(&font(MONO));
+        self.cell_w = ts.ch_width(id, px(tf)).map(f32::from).unwrap_or(tf * 0.6);
         let vp = window.viewport_size();
         // window - rail - rack sidebar - page padding - side panel and gap - body padding
         let w = f32::from(vp.width) - 64. - 273. - 52. - 238. - 38.;
         // window - title bar - page padding - hop strip and gap - tabs - body padding
         let h = f32::from(vp.height) - 44. - 42. - 88. - 39. - 30.;
         let cols = ((w / self.cell_w).floor() as usize).clamp(20, 400);
-        let rows = ((h / TERM_LINE).floor() as usize).clamp(5, 200);
+        let rows = ((h / tl).floor() as usize).clamp(5, 200);
         if (cols, rows) != self.term_size {
             self.term_size = (cols, rows);
             for l in self.live.values_mut() {
@@ -265,8 +261,9 @@ impl Rackline {
 
     pub fn terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fit_terminal(window);
+        let (tf, tl) = self.term_px();
         let t = self.theme;
-        let pal = if t.mode == Mode::Dark {
+        let pal = if t.mode == Mode::Dark || !self.data.settings.terminal_follows_theme {
             Palette::NIGHT
         } else {
             Palette::DAY
@@ -290,16 +287,16 @@ impl Rackline {
             .py(px(14.))
             .overflow_hidden()
             .font_family(MONO)
-            .text_size(px(TERM_FONT))
-            .line_height(px(TERM_LINE))
+            .text_size(px(tf))
+            .line_height(px(tl))
             .text_color(hex(pal.fg))
             .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
                 this.term_key(ix, ev, cx);
                 cx.stop_propagation();
             }))
             .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
-                let dy = f32::from(ev.delta.pixel_delta(px(TERM_LINE)).y);
-                let lines = (dy / TERM_LINE).round() as i32;
+                let dy = f32::from(ev.delta.pixel_delta(px(tl)).y);
+                let lines = (dy / tl).round() as i32;
                 if lines != 0 {
                     if let Some(sh) = this.live.get_mut(&ix).and_then(|l| l.shell.as_mut()) {
                         sh.model.scroll(lines);
@@ -314,7 +311,7 @@ impl Rackline {
             let mut rows: Vec<AnyElement> = Vec::with_capacity(snap.lines.len());
             for line in &snap.lines {
                 if line.is_empty() {
-                    rows.push(div().h(px(TERM_LINE)).into_any_element());
+                    rows.push(div().h(px(tl)).into_any_element());
                     continue;
                 }
                 let mut text = String::new();
@@ -346,7 +343,7 @@ impl Rackline {
                 }
                 rows.push(
                     div()
-                        .h(px(TERM_LINE))
+                        .h(px(tl))
                         .whitespace_nowrap()
                         .child(StyledText::new(text).with_runs(runs))
                         .into_any_element(),
@@ -359,9 +356,9 @@ impl Rackline {
                     let cur = div()
                         .absolute()
                         .left(px(c as f32 * cw))
-                        .top(px(r as f32 * TERM_LINE))
+                        .top(px(r as f32 * tl))
                         .w(px(cw))
-                        .h(px(TERM_LINE));
+                        .h(px(tl));
                     d.child(if focused {
                         cur.bg(t.accent.opacity(0.85))
                     } else {

@@ -145,6 +145,9 @@ impl Rackline {
                 if this.session.is_some() && this.lock_in_min() == 0 {
                     this.lock(cx);
                 }
+                if this.data.settings.schedule_daylight {
+                    this.apply_settings();
+                }
                 cx.notify();
             });
             if ok.is_err() {
@@ -352,7 +355,16 @@ impl Rackline {
             (FieldId::NewPassword, FieldEvent::Submit) => self.fields[&FieldId::ConfirmPassword]
                 .focus
                 .focus(window, cx),
-            (FieldId::ConfirmPassword, FieldEvent::Submit) => self.create_vault(cx),
+            (FieldId::OldPassword, FieldEvent::Submit) => {
+                self.fields[&FieldId::NewPassword].focus.focus(window, cx)
+            }
+            (FieldId::ConfirmPassword, FieldEvent::Submit) => {
+                if self.phase == Phase::Open {
+                    self.on_password_submit(cx)
+                } else {
+                    self.create_vault(cx)
+                }
+            }
             (FieldId::Unlock, FieldEvent::Changed) => self.unlock_err = None,
             (FieldId::AddHost | FieldId::AddUser | FieldId::AddName, FieldEvent::Submit) => {
                 self.add_server_submit(cx)

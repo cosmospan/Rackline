@@ -11,6 +11,7 @@ use crate::theme::{Theme, MONO};
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum FieldId {
     Unlock,
+    OldPassword,
     NewPassword,
     ConfirmPassword,
     ImportFilter,
