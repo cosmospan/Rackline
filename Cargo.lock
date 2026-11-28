@@ -6127,6 +6127,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "gpui-kit",
+ "jiff",
  "rackline-core",
  "rackline-import",
  "rackline-ssh",

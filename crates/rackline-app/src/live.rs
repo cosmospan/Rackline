@@ -77,9 +77,17 @@ pub struct Live {
     pub history: VecDeque<(f32, f64)>,
     pub shell: Option<ShellIo>,
     pub files: Option<FilesState>,
+    /// What happened on this server in this session, newest last: local
+    /// time and a plain sentence. Shown as the dashboard's live audit.
+    pub events: Vec<(String, String)>,
 }
 
 impl Live {
+    pub fn log(&mut self, what: impl Into<String>) {
+        let at = jiff::ZonedDateTime::now().strftime("%H:%M").to_string();
+        self.events.push((at, what.into()));
+    }
+
     fn new() -> Self {
         Self {
             link: Link::Connecting,
@@ -88,6 +96,7 @@ impl Live {
             history: VecDeque::with_capacity(HISTORY),
             shell: None,
             files: None,
+            events: Vec::new(),
         }
     }
 }
@@ -133,6 +142,7 @@ impl Rackline {
                 if let Some(l) = this.live.get_mut(&ix) {
                     l.link = Link::Up;
                     l.conn = Some(conn.clone());
+                    l.log("Signed in · host key verified");
                 }
                 this.on_connected(ix, cx);
                 cx.notify();
@@ -143,6 +153,10 @@ impl Rackline {
             if let Ok(Ok(facts)) = rt().spawn(async move { c.probe().await }).await {
                 let _ = this.update(cx, |this, cx| {
                     this.fleet[ix].scanned(facts);
+                    let n = this.fleet[ix].assessment.findings.len();
+                    if let Some(l) = this.live.get_mut(&ix) {
+                        l.log(format!("Read-only scan · {n} to review"));
+                    }
                     cx.notify();
                 });
             }
@@ -178,6 +192,12 @@ impl Rackline {
                             let net = st.rx_per_s.unwrap_or(0.0) + st.tx_per_s.unwrap_or(0.0);
                             l.history.push_back((cpu, net));
                         }
+                        if let Some(u) = this.fleet.get_mut(ix) {
+                            u.cpu_pct = st.cpu_pct.map(|c| c.round().clamp(0., 100.) as u8);
+                        }
+                        let Some(l) = this.live.get_mut(&ix) else {
+                            return false;
+                        };
                         l.stats = Some(st);
                         cx.notify();
                         true
@@ -194,7 +214,10 @@ impl Rackline {
 
     fn on_connected(&mut self, ix: usize, cx: &mut Context<Self>) {
         match self.screen {
-            crate::Screen::Terminal if self.selected == ix => self.open_shell(ix, cx),
+            crate::Screen::Terminal if self.selected == ix => {
+                self.open_shell(ix, cx);
+                self.open_files(ix, cx);
+            }
             crate::Screen::Files if self.selected == ix => self.open_files(ix, cx),
             _ => {}
         }
@@ -226,6 +249,7 @@ impl Rackline {
             let input = shell.input;
             let _ = this.update(cx, |this, cx| {
                 if let Some(l) = this.live.get_mut(&ix) {
+                    l.log("Opened a shell");
                     l.shell = Some(ShellIo {
                         input: input.clone(),
                         model: TermModel::new(cols, rows),
@@ -367,6 +391,10 @@ impl Rackline {
                 .spawn(async move { files.download(&remote, &dir, &name).await })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if let (Some(l), Ok(Ok(p))) = (this.live.get_mut(&ix), &res) {
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string());
+                    l.log(format!("Downloaded {}", name.unwrap_or_default()));
+                }
                 let Some(fs) = this.live.get_mut(&ix).and_then(|l| l.files.as_mut()) else {
                     return;
                 };
@@ -420,6 +448,12 @@ impl Rackline {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if let (Some(l), Ok(Ok(k))) = (this.live.get_mut(&ix), &res) {
+                    l.log(format!(
+                        "Uploaded {k} file{} to {cwd}",
+                        if *k == 1 { "" } else { "s" }
+                    ));
+                }
                 if let Some(fs) = this.live.get_mut(&ix).and_then(|l| l.files.as_mut()) {
                     fs.busy = false;
                     fs.note = Some(match res {

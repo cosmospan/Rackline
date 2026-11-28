@@ -30,6 +30,7 @@ icons!(
     "bot",
     "database-backup",
     "package-check",
+    "chevron-down",
     "chevron-right",
     "rows-3",
     "plug-zap",
@@ -45,6 +46,15 @@ icons!(
     "file-text",
     "check",
     "triangle-alert",
+    "timer",
+    "sparkles",
+    "plus",
+    "usb",
+    "orbit",
+    "upload",
+    "arrow-down",
+    "arrow-up",
+    "lock-keyhole",
 );
 
 pub const FONTS: &[&[u8]] = &[

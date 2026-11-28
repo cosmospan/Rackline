@@ -26,6 +26,14 @@ pub struct Unit {
     /// Rack units of height (1U or 2U).
     pub height_u: u8,
     pub scan: Scan,
+    /// Live CPU use, 0–100, once stats arrive (or demo data).
+    pub cpu_pct: Option<u8>,
+    /// Plan or machine model, shown on 2U name plates.
+    pub model: Option<String>,
+    /// Populated drive sleds on the faceplate.
+    pub drives: u8,
+    /// Slotted vent instead of the round-hole mesh.
+    pub slot_vent: bool,
 }
 
 impl Unit {
@@ -69,16 +77,20 @@ pub fn from_ssh_config() -> Option<Vec<Unit>> {
             },
             height_u: 1,
             scan: Scan::Pending,
+            cpu_pct: None,
+            model: None,
+            drives: 2,
+            slot_vent: false,
         })
         .collect();
     (!units.is_empty()).then_some(units)
 }
 
-fn port(p: u16, public: bool) -> OpenPort {
+fn port(p: u16, public: bool, name: &str) -> OpenPort {
     OpenPort {
         port: p,
         public,
-        process: None,
+        process: Some(name.into()),
     }
 }
 
@@ -93,7 +105,31 @@ fn hardened() -> Facts {
     }
 }
 
-fn unit(name: &str, host: &str, label: &str, prod: bool, height_u: u8, facts: Facts) -> Unit {
+struct Look {
+    cpu: u8,
+    model: &'static str,
+    drives: u8,
+    slot_vent: bool,
+}
+
+fn look(cpu: u8, model: &'static str, drives: u8) -> Look {
+    Look {
+        cpu,
+        model,
+        drives,
+        slot_vent: false,
+    }
+}
+
+fn unit(
+    name: &str,
+    host: &str,
+    label: &str,
+    prod: bool,
+    height_u: u8,
+    lk: Look,
+    facts: Facts,
+) -> Unit {
     let mut server = Server::new(name, host);
     server.user = "deploy".into();
     server.label = Some(label.into());
@@ -105,6 +141,10 @@ fn unit(name: &str, host: &str, label: &str, prod: bool, height_u: u8, facts: Fa
         assessment,
         height_u,
         scan: Scan::Demo,
+        cpu_pct: Some(lk.cpu),
+        model: Some(lk.model.into()),
+        drives: lk.drives,
+        slot_vent: lk.slot_vent,
     }
 }
 
@@ -116,16 +156,17 @@ pub fn demo() -> Vec<Unit> {
             "DO · NYC1",
             false,
             1,
+            look(34, "s-2vcpu-4gb", 2),
             Facts {
                 disk_used_pct: Some(71),
                 mem_used_pct: Some(48),
                 security_updates: Some(9),
                 updates_pending: Some(23),
                 open_ports: vec![
-                    port(22, true),
-                    port(80, true),
-                    port(3306, true),
-                    port(8080, true),
+                    port(22, true, "sshd"),
+                    port(80, true, "nginx"),
+                    port(3306, true, "mysqld"),
+                    port(8080, true, "java"),
                 ],
                 cert_days_left: Some(-2),
                 backups: Backups::None,
@@ -145,13 +186,19 @@ pub fn demo() -> Vec<Unit> {
             "HETZNER · FRA1",
             true,
             1,
+            look(62, "CPX31", 3),
             Facts {
                 disk_used_pct: Some(89),
                 mem_used_pct: Some(64),
                 security_updates: Some(2),
                 updates_pending: Some(4),
                 failed_units: vec!["worker".into()],
-                open_ports: vec![port(22, true), port(443, true)],
+                open_ports: vec![
+                    port(22, true, "sshd"),
+                    port(443, true, "nginx"),
+                    port(8000, false, "gunicorn"),
+                    port(6379, false, "redis-server"),
+                ],
                 cert_days_left: Some(41),
                 backups: Backups::SameAccount,
                 ..hardened()
@@ -160,15 +207,16 @@ pub fn demo() -> Vec<Unit> {
         unit(
             "db-primary",
             "10.0.0.5",
-            "HETZNER · 2U",
+            "HETZNER · FSN1",
             true,
             2,
+            look(41, "AX52 · 2U", 10),
             Facts {
                 disk_used_pct: Some(62),
                 mem_used_pct: Some(91),
                 security_updates: Some(3),
                 updates_pending: Some(6),
-                open_ports: vec![port(22, true), port(5432, false)],
+                open_ports: vec![port(22, true, "sshd"), port(5432, false, "postgres")],
                 backups: Backups::SameAccount,
                 ..hardened()
             },
@@ -179,10 +227,15 @@ pub fn demo() -> Vec<Unit> {
             "HETZNER · FRA1",
             true,
             1,
+            look(28, "CPX31", 2),
             Facts {
                 disk_used_pct: Some(44),
                 mem_used_pct: Some(52),
-                open_ports: vec![port(22, true), port(443, true)],
+                open_ports: vec![
+                    port(22, true, "sshd"),
+                    port(443, true, "nginx"),
+                    port(8000, false, "gunicorn"),
+                ],
                 cert_days_left: Some(41),
                 backups: Backups::OffSite,
                 ..hardened()
@@ -194,11 +247,15 @@ pub fn demo() -> Vec<Unit> {
             "DO · AMS3",
             false,
             1,
+            Look {
+                slot_vent: true,
+                ..look(55, "s-4vcpu-8gb", 2)
+            },
             Facts {
                 disk_used_pct: Some(38),
                 mem_used_pct: Some(71),
                 updates_pending: Some(1),
-                open_ports: vec![port(22, true)],
+                open_ports: vec![port(22, true, "sshd"), port(6379, false, "redis-server")],
                 backups: Backups::NotNeeded,
                 ..hardened()
             },
@@ -209,10 +266,15 @@ pub fn demo() -> Vec<Unit> {
             "HETZNER · HEL1",
             false,
             1,
+            look(6, "CX22", 1),
             Facts {
                 disk_used_pct: Some(22),
                 mem_used_pct: Some(31),
-                open_ports: vec![port(22, true), port(80, true), port(443, true)],
+                open_ports: vec![
+                    port(22, true, "sshd"),
+                    port(80, true, "caddy"),
+                    port(443, true, "caddy"),
+                ],
                 cert_days_left: Some(9),
                 backups: Backups::OffSite,
                 ..hardened()

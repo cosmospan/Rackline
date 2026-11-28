@@ -10,7 +10,7 @@ if command -v apt >/dev/null 2>&1; then
   apt list --upgradable 2>/dev/null | awk '/upgradable/{n++; if($0~/-security/)s++} END{print "updates="n+0; print "security="s+0}'
 fi
 systemctl --failed --no-legend --plain 2>/dev/null | awk '{sub(".service","",$1); print "failed="$1}'
-ss -Hltn 2>/dev/null | awk '{print "listen="$4}'
+ss -Hltnp 2>/dev/null | awk '{print "listen="$4" "$6}'
 cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | awk 'tolower($1)=="permitrootlogin"||tolower($1)=="passwordauthentication"{print "sshd_"tolower($1)"="tolower($2)}'
 for s in ufw firewalld nftables fail2ban unattended-upgrades; do echo "svc_$s=$(systemctl is-active $s 2>/dev/null)"; done
 last -n 1 -i -w 2>/dev/null | awk 'NR==1 && $1!="" && $1!="wtmp"{print "last="$1" "$3}'
@@ -42,7 +42,16 @@ pub fn parse_probe(out: &str) -> Facts {
             "security" => f.security_updates = v.parse().ok(),
             "failed" if !v.is_empty() => f.failed_units.push(v.to_string()),
             "listen" => {
-                if let Some((addr, port)) = v.rsplit_once(':') {
+                let mut parts = v.split_whitespace();
+                let at = parts.next().unwrap_or("");
+                // `users:(("nginx",pid=1,fd=6))`, only shown for our own processes.
+                let process = parts
+                    .next()
+                    .and_then(|u| u.split("((\"").nth(1))
+                    .and_then(|u| u.split('"').next())
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string);
+                if let Some((addr, port)) = at.rsplit_once(':') {
                     if let Ok(port) = port.parse::<u16>() {
                         let addr = addr.trim_matches(|c| c == '[' || c == ']');
                         let local = addr.starts_with("127.")
@@ -56,7 +65,7 @@ pub fn parse_probe(out: &str) -> Facts {
                             f.open_ports.push(OpenPort {
                                 port,
                                 public: !local,
-                                process: None,
+                                process: process.clone(),
                             });
                         }
                     }
@@ -109,7 +118,7 @@ security=9
 failed=worker
 listen=0.0.0.0:22
 listen=[::]:22
-listen=0.0.0.0:3306
+listen=0.0.0.0:3306 users:(("mysqld",pid=812,fd=21))
 listen=127.0.0.1:5432
 listen=[::1]:6379
 sshd_permitrootlogin=yes
@@ -164,6 +173,9 @@ weird=
             "v4 and v6 listeners on 22 collapse to one"
         );
         assert_eq!(local, [5432, 6379]);
+        let mysql = f.open_ports.iter().find(|p| p.port == 3306).unwrap();
+        assert_eq!(mysql.process.as_deref(), Some("mysqld"));
+        assert_eq!(f.open_ports[0].process, None, "no users: field, no name");
     }
 
     #[test]

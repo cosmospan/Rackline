@@ -27,11 +27,6 @@ pub struct Theme {
     pub warn: Hsla,
     pub danger: Hsla,
     pub ember: Hsla,
-    // Rack hardware. Steel stays dark in both themes, like a real cabinet.
-    pub steel_hi: Hsla,
-    pub steel: Hsla,
-    pub steel_lo: Hsla,
-    pub hole: Hsla,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -58,10 +53,6 @@ impl Theme {
             warn: c(0xFFB224),
             danger: c(0xFF6369),
             ember: c(0xFF6A3D),
-            steel_hi: c(0x2A2F33),
-            steel: c(0x171A1D),
-            steel_lo: c(0x0E1012),
-            hole: c(0x020203),
         }
     }
 
@@ -81,10 +72,6 @@ impl Theme {
             warn: c(0xB98900),
             danger: c(0xE5484D),
             ember: c(0xF0582A),
-            steel_hi: c(0x3A4045),
-            steel: c(0x23282C),
-            steel_lo: c(0x15181A),
-            hole: c(0x050607),
         }
     }
 }

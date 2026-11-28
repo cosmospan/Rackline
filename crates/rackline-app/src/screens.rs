@@ -2,11 +2,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use rackline_ssh::stats::{human_bytes, human_uptime};
+use rackline_ssh::stats::human_bytes;
 
-use crate::fleet::Scan;
-use crate::live::{Link, HISTORY};
-use crate::rack::{led, sev_color};
+use crate::live::Link;
+use crate::rack::led;
 use crate::term::{key_bytes, Palette};
 use crate::theme::{Mode, Theme, MONO};
 use crate::{icon, Rackline, Screen};
@@ -234,346 +233,6 @@ impl Rackline {
         )
     }
 
-    // ---------------------------------------------------------------- dashboard
-
-    pub fn dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.theme;
-        let u = &self.fleet[self.selected];
-        let live = self.live.get(&self.selected);
-        let st = live.and_then(|l| l.stats.clone());
-
-        let gauge = |label: &'static str, value: Option<f32>, unit: &'static str, sub: String| {
-            let v = value.unwrap_or(0.).clamp(0., 100.);
-            let col = if value.is_none() {
-                t.faint
-            } else if v >= 90. {
-                t.danger
-            } else if v >= 75. {
-                t.warn
-            } else {
-                t.ok
-            };
-            card(&t)
-                .flex_1()
-                .min_w_0()
-                .p(px(16.))
-                .child(eyebrow(&t, label))
-                .child(
-                    div()
-                        .mt(px(6.))
-                        .flex()
-                        .items_baseline()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(px(32.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.ink)
-                                .child(value.map_or("--".into(), |v| format!("{v:.0}"))),
-                        )
-                        .child(div().text_size(px(13.)).text_color(t.muted).child(unit)),
-                )
-                .child(
-                    div()
-                        .mt(px(8.))
-                        .h(px(6.))
-                        .rounded(px(3.))
-                        .bg(hsla(0., 0., 0.5, 0.12))
-                        .overflow_hidden()
-                        .child(div().h_full().w(relative(v / 100.)).bg(col)),
-                )
-                .child(
-                    div()
-                        .mt(px(8.))
-                        .font_family(MONO)
-                        .text_size(px(11.))
-                        .text_color(t.muted)
-                        .child(sub),
-                )
-        };
-
-        let cpu_sub = match &st {
-            Some(s) => format!(
-                "load {} · {} cores",
-                s.load1.map_or("?".into(), |l| format!("{l:.2}")),
-                s.cores.map_or("?".into(), |c| c.to_string())
-            ),
-            None => "waiting for two samples".into(),
-        };
-        let mem_sub = match &st {
-            Some(s) => match (s.mem_used, s.mem_total) {
-                (Some(a), Some(b)) => format!("{} of {}", human_bytes(a), human_bytes(b)),
-                _ => "unknown".into(),
-            },
-            None => "--".into(),
-        };
-        let disk_sub = match &st {
-            Some(s) => match (s.disk_used, s.disk_total) {
-                (Some(a), Some(b)) => format!("{} free", human_bytes(b.saturating_sub(a))),
-                _ => "unknown".into(),
-            },
-            None => "--".into(),
-        };
-        let (mem, disk) = match &st {
-            Some(s) => (s.mem_pct(), s.disk_pct()),
-            None => (
-                u.facts.mem_used_pct.map(f32::from),
-                u.facts.disk_used_pct.map(f32::from),
-            ),
-        };
-        let scanned = !matches!(u.scan, Scan::Pending | Scan::Failed(_));
-        let sec_col = sev_color(&t, u.status());
-
-        // Pulse: one bar per sample, newest on the right.
-        let hist: Vec<f32> = live
-            .map(|l| l.history.iter().map(|(c, _)| *c).collect())
-            .unwrap_or_default();
-        let pulse = div()
-            .flex_1()
-            .flex()
-            .items_end()
-            .gap(px(2.))
-            .h(px(92.))
-            .children((0..HISTORY).map(|i| {
-                let v = (i + hist.len())
-                    .checked_sub(HISTORY)
-                    .and_then(|k| hist.get(k))
-                    .copied();
-                let h = v.map_or(2., |v| (v.clamp(0., 100.) / 100. * 88.).max(2.));
-                div().flex_1().h(px(h)).rounded(px(1.)).bg(match v {
-                    Some(v) if v >= 90. => t.danger,
-                    Some(v) if v >= 70. => t.warn,
-                    Some(_) => t.accent.opacity(0.85),
-                    None => hsla(0., 0., 0.5, 0.12),
-                })
-            }));
-        let net = st
-            .as_ref()
-            .and_then(|s| Some((s.rx_per_s?, s.tx_per_s?)))
-            .map(|(r, x)| {
-                format!(
-                    "↓ {}/s · ↑ {}/s",
-                    human_bytes(r as u64),
-                    human_bytes(x as u64)
-                )
-            })
-            .unwrap_or_else(|| "network: waiting".into());
-
-        let findings = u.assessment.findings.iter().take(6).map(|f| {
-            let c = sev_color(&t, f.severity);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .py(px(8.))
-                .border_t_1()
-                .border_color(t.glass_line)
-                .child(led(c, 7.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.5))
-                        .text_color(t.ink)
-                        .truncate()
-                        .child(f.detail.clone()),
-                )
-                .child(
-                    div()
-                        .font_family(MONO)
-                        .text_size(px(10.5))
-                        .text_color(c)
-                        .child(format!("-{}", f.cost)),
-                )
-        });
-        let ports: Vec<String> = u
-            .facts
-            .open_ports
-            .iter()
-            .filter(|p| p.public)
-            .map(|p| p.port.to_string())
-            .collect();
-        let fact = |k: &'static str, v: String| {
-            div()
-                .flex()
-                .justify_between()
-                .py(px(6.))
-                .border_t_1()
-                .border_color(t.glass_line)
-                .child(div().text_size(px(12.)).text_color(t.muted).child(k))
-                .child(
-                    div()
-                        .font_family(MONO)
-                        .text_size(px(11.5))
-                        .text_color(t.ink)
-                        .child(v),
-                )
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(self.server_header(cx))
-            .when_some(self.link_notice(), |d, n| d.child(n))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(12.))
-                    .child(gauge(
-                        "CPU",
-                        st.as_ref().and_then(|s| s.cpu_pct),
-                        "%",
-                        cpu_sub,
-                    ))
-                    .child(gauge("MEMORY", mem, "%", mem_sub))
-                    .child(gauge("DISK /", disk, "%", disk_sub))
-                    .child(
-                        card(&t)
-                            .flex_1()
-                            .min_w_0()
-                            .p(px(16.))
-                            .border_color(sec_col.opacity(0.35))
-                            .child(eyebrow(&t, "SECURITY"))
-                            .child(
-                                div()
-                                    .mt(px(6.))
-                                    .flex()
-                                    .items_baseline()
-                                    .gap(px(4.))
-                                    .child(
-                                        div()
-                                            .text_size(px(32.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(sec_col)
-                                            .child(if scanned {
-                                                u.assessment.score.to_string()
-                                            } else {
-                                                "--".into()
-                                            }),
-                                    )
-                                    .child(
-                                        div().text_size(px(13.)).text_color(t.muted).child("/100"),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(22.))
-                                    .font_family(MONO)
-                                    .text_size(px(11.))
-                                    .text_color(t.muted)
-                                    .child(match &u.scan {
-                                        Scan::Pending => "scanning, read-only".to_string(),
-                                        Scan::Failed(_) => "not scanned".to_string(),
-                                        _ => format!(
-                                            "{} to review · up {}",
-                                            u.assessment.findings.len(),
-                                            st.as_ref()
-                                                .and_then(|s| s.uptime_secs)
-                                                .map_or("?".into(), human_uptime)
-                                        ),
-                                    }),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(12.))
-                    .child(
-                        card(&t)
-                            .flex_1()
-                            .min_w_0()
-                            .p(px(16.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_between()
-                                    .child(eyebrow(&t, "PULSE · CPU, LAST 4½ MIN"))
-                                    .child(
-                                        div()
-                                            .font_family(MONO)
-                                            .text_size(px(10.5))
-                                            .text_color(t.muted)
-                                            .child(net),
-                                    ),
-                            )
-                            .child(pulse),
-                    )
-                    .child(
-                        card(&t)
-                            .w(px(340.))
-                            .flex_none()
-                            .p(px(16.))
-                            .child(eyebrow(&t, "FACTS"))
-                            .child(div().mt(px(6.)))
-                            .child(fact(
-                                "Open to internet",
-                                if ports.is_empty() {
-                                    "none".into()
-                                } else {
-                                    ports.join(", ")
-                                },
-                            ))
-                            .child(fact(
-                                "Updates",
-                                format!(
-                                    "{} · {} security",
-                                    u.facts.updates_pending.unwrap_or(0),
-                                    u.facts.security_updates.unwrap_or(0)
-                                ),
-                            ))
-                            .child(fact(
-                                "Root login",
-                                match u.facts.root_login {
-                                    Some(true) => "allowed".into(),
-                                    Some(false) => "off".into(),
-                                    None => "?".into(),
-                                },
-                            ))
-                            .child(fact(
-                                "Firewall",
-                                match u.facts.firewall_active {
-                                    Some(true) => "on".into(),
-                                    Some(false) => "off".into(),
-                                    None => "?".into(),
-                                },
-                            )),
-                    ),
-            )
-            .child(
-                card(&t)
-                    .p(px(16.))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .child(eyebrow(&t, "WHAT TO FIX, WORST FIRST"))
-                            .child(
-                                div()
-                                    .font_family(MONO)
-                                    .text_size(px(10.5))
-                                    .text_color(t.faint)
-                                    .child("from the read-only scan"),
-                            ),
-                    )
-                    .child(div().mt(px(6.)))
-                    .children(findings)
-                    .when(scanned && u.assessment.findings.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .py(px(8.))
-                                .text_size(px(12.5))
-                                .text_color(t.ok)
-                                .child("Nothing to fix. Every check passed."),
-                        )
-                    }),
-            )
-    }
-
     // ---------------------------------------------------------------- terminal
 
     /// Terminal grid size that fits the window.
@@ -584,10 +243,10 @@ impl Rackline {
             self.cell_w = ts.ch_width(id, px(TERM_FONT)).map(f32::from).unwrap_or(7.8);
         }
         let vp = window.viewport_size();
-        // window - rail - page padding - panel padding
-        let w = f32::from(vp.width) - 64. - 48. - 32.;
-        // window - title bar - page padding - header - hop strip - gaps - panel padding
-        let h = f32::from(vp.height) - 44. - 38. - 64. - 52. - 28. - 28.;
+        // window - rail - rack sidebar - page padding - side panel and gap - body padding
+        let w = f32::from(vp.width) - 64. - 273. - 52. - 238. - 38.;
+        // window - title bar - page padding - hop strip and gap - tabs - body padding
+        let h = f32::from(vp.height) - 44. - 42. - 88. - 39. - 30.;
         let cols = ((w / self.cell_w).floor() as usize).clamp(20, 400);
         let rows = ((h / TERM_LINE).floor() as usize).clamp(5, 200);
         if (cols, rows) != self.term_size {
@@ -613,104 +272,22 @@ impl Rackline {
             Palette::DAY
         };
         let ix = self.selected;
-        let u = &self.fleet[ix];
         let notice = self.link_notice();
         let sh = self.live.get(&ix).and_then(|l| l.shell.as_ref());
         let snap = sh.map(|s| s.model.snapshot(&pal));
         let ended = sh.and_then(|s| s.ended);
         let title = sh.and_then(|s| s.model.title.clone());
 
-        let hop = |ic: &'static str, col: Hsla, label: String| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .size(px(28.))
-                        .rounded(px(8.))
-                        .bg(hsla(0., 0., 0.5, 0.1))
-                        .border_1()
-                        .border_color(col.opacity(0.4))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(ic, 14., col)),
-                )
-                .child(
-                    div()
-                        .font_family(MONO)
-                        .text_size(px(11.))
-                        .text_color(t.muted)
-                        .child(label),
-                )
-        };
-        let wire = |label: &'static str| {
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(3.))
-                .child(
-                    div()
-                        .font_family(MONO)
-                        .text_size(px(9.5))
-                        .text_color(t.accent)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(2.))
-                        .rounded(px(1.))
-                        .bg(t.accent.opacity(0.5)),
-                )
-        };
         let up = self.live.get(&ix).is_some_and(|l| l.link == Link::Up);
-        let strip = card(&t)
-            .px(px(18.))
-            .py(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .child(hop("laptop", t.ink, "you · this computer".into()))
-            .child(wire("ssh-agent · key"))
-            .child(hop(
-                "fingerprint",
-                if up { t.ok } else { t.faint },
-                if up {
-                    "host key ✓".into()
-                } else {
-                    "host key ?".into()
-                },
-            ))
-            .child(wire("encrypted"))
-            .child(hop(
-                "server",
-                t.accent,
-                format!(
-                    "{} · {}",
-                    u.server.name,
-                    title.unwrap_or_else(|| u.server.user.clone())
-                ),
-            ))
-            .when(ended.is_some(), |d| {
-                d.child(button(&t, "restart-shell", "New shell", true).on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.open_shell(ix, cx)),
-                ))
-            });
-
+        let strip = self.hop_strip(ix, up, title, ended.is_some(), cx);
         let mut body = div()
             .id("terminal")
             .track_focus(&self.term_focus)
+            .relative()
             .flex_1()
             .min_h_0()
-            .p(px(14.))
-            .rounded(px(14.))
-            .bg(hex(pal.bg))
-            .border_1()
-            .border_color(t.glass_line)
+            .px(px(18.))
+            .py(px(14.))
             .overflow_hidden()
             .font_family(MONO)
             .text_size(px(TERM_FONT))
@@ -815,18 +392,46 @@ impl Rackline {
             }
         }
 
+        let (cols, rows) = self.term_size;
+        let term_card = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .rounded(px(14.))
+            .bg(hex(pal.bg))
+            .border_1()
+            .border_color(t.glass_line)
+            .overflow_hidden()
+            .shadow(vec![BoxShadow {
+                color: hsla(0., 0., 0., if t.mode == Mode::Dark { 0.9 } else { 0.12 }),
+                offset: point(px(0.), px(24.)),
+                blur_radius: px(48.),
+                spread_radius: px(-24.),
+                inset: false,
+            }])
+            .child(self.term_tabs(cols, rows, cx))
+            .child(body);
+
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .child(self.server_header(cx))
+            .gap(px(12.))
             .child(match notice {
                 Some(n) => n,
                 None => strip.into_any_element(),
             })
-            .child(body)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(px(12.))
+                    .child(term_card)
+                    .child(self.term_side(cx)),
+            )
     }
 
     fn term_key(&mut self, ix: usize, ev: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -838,8 +443,33 @@ impl Rackline {
         if sh.ended.is_some() {
             return;
         }
-        // Platform shortcuts: paste. Everything else with Cmd/Super stays with the app.
+        // Snippets: Alt+1..4 type a command, without pressing Enter for you.
+        if m.alt && !m.control && !m.platform {
+            if let Some(cmd) = k
+                .key
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| crate::server::SNIPPETS.get(n.wrapping_sub(1)))
+            {
+                let _ = sh
+                    .input
+                    .send(rackline_ssh::ShellInput::Bytes(cmd.1.as_bytes().to_vec()));
+                return;
+            }
+        }
+        // Platform shortcuts: paste, and Cmd+1..9 to switch tabs. Everything
+        // else with Cmd/Super stays with the app.
         if m.platform {
+            if let Ok(n @ 1..=9) = k.key.parse::<usize>() {
+                let open: Vec<usize> = (0..self.fleet.len())
+                    .filter(|i| self.live.get(i).is_some_and(|l| l.shell.is_some()))
+                    .collect();
+                if let Some(&i) = open.get(n - 1) {
+                    self.selected = i;
+                    cx.notify();
+                }
+                return;
+            }
             if k.key == "v" {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                     let bytes = sh.model.paste_bytes(&text);

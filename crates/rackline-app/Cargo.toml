@@ -9,6 +9,7 @@ description = "Native, agentless VPS manager. Security first."
 alacritty_terminal = "0.26"
 gpui-kit = "0.11"
 anyhow.workspace = true
+jiff = "1"
 rackline-core.workspace = true
 rackline-import.workspace = true
 rackline-ssh.workspace = true
