@@ -154,6 +154,7 @@ jobs:
           [ -f "$NOTES" ] || NOTES=/dev/null
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file "$NOTES"
           else
             gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "Rackline $TAG" --notes-file "$NOTES"
           fi
