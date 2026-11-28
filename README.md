@@ -92,11 +92,14 @@ Security is the first feature, not a settings page.
 - **Strict host keys.** Unknown, changed and revoked keys are refused, with the SHA256 fingerprint and a plain explanation. There is no "accept anything" switch.
 - **Your keys stay yours.** Rackline uses ssh-agent first (YubiKey/FIDO and password-manager agents work), then your `IdentityFile`. Private keys never enter the vault.
 - **Vault.** One local file sealed with XChaCha20-Poly1305 under a key from Argon2id (64 MiB, t=3). The header is authenticated, so tampering with the KDF parameters breaks decryption instead of weakening it. Weak parameters are refused. Writes are atomic with mode `0600`.
+- **Every change is shown first.** Hardening, fixes, key revokes and backup jobs show the exact commands before they run, keep a backup, and can be undone. Hardening checks that a second SSH login still works and undoes itself after 60 s if it doesn't.
+- **The AI agent is off by default.** You bring the endpoint and key (kept in the vault, sent only over HTTPS unless the model is on your computer). Rackline reads every proposed command itself: only provably read-only commands run on their own, anything else waits for your yes, and `sudo rm` can never be automatic. Passwords, tokens, URL credentials, private keys and password hashes are masked before output is shown or sent. Esc kills the step's whole process group on the server. Prompts, plans, commands and output go to a hash-chained audit log in the vault.
+- **Tunnels listen on 127.0.0.1 only** and close when the vault locks.
 - **Supply chain.** `cargo deny` checks advisories, licenses and sources on every push. `unsafe_code` is forbidden in every Rackline crate.
 
 ## Status
 
-**Milestone 1 is done.** It's the native app, the scan and the foundations, running on macOS, Windows and Linux.
+**Every screen in the design is built** and runs natively on macOS, Windows and Linux.
 
 <table>
   <tr>
@@ -119,8 +122,14 @@ Security is the first feature, not a settings page.
 | ✅ | Server dashboard with live CPU, memory, disk and network, plus findings worst first | `rackline-app`, `rackline-ssh` |
 | ✅ | Terminal: xterm-256color PTY, alt screen (vim, top), scrollback, bracketed paste, resize | `rackline-app`, `rackline-ssh` |
 | ✅ | SFTP browser: hostile names refused, owner-only downloads, no silent overwrites, secrets flagged | `rackline-ssh` |
-| 🛠 | Set the pins, with 60 s auto-undo | next |
-| 🗺 | Backups audit, key revocation, audit log, AI seat | planned |
+| ✅ | Welcome and import, vault unlock, master password change | `rackline-app` |
+| ✅ | Add a server, check its host key, then **Set the pins** with a second-session check and 60 s auto-undo | `rackline-app` |
+| ✅ | Security radar with one-click fixes, each shown as exact commands first and undoable | `rackline-app` |
+| ✅ | Keys: who can get in where, and revoke a key everywhere with a backup and a login check | `rackline-ssh`, `rackline-app` |
+| ✅ | Backups: read-only audit of databases, jobs and dumps, a nightly dump on request, restore checks | `rackline-ssh`, `rackline-app` |
+| ✅ | AI agent seat: your model and key, your rules, masked secrets, Esc kills the step on the server | `rackline-app` |
+| ✅ | Terminal tunnels (`ssh -L`, 127.0.0.1 only) and a local suggestion bar that types, never runs | `rackline-app`, `rackline-ssh` |
+| ✅ | Settings: themes, accent, schedule, terminal font, lock timer, shortcuts | `rackline-app` |
 
 ## Build and run
 
@@ -128,7 +137,8 @@ Security is the first feature, not a settings page.
 git clone https://github.com/cosmospan/Rackline && cd Rackline
 cargo run -p rackline                        # the app
 RACKLINE_THEME=light cargo run -p rackline   # in Daylight
-cargo test --workspace                       # 35 tests
+cargo test --workspace                       # 98 tests
+RACKLINE_DEMO=1 cargo run -p rackline        # a demo rack, nothing saved
 ```
 
 On Linux, install `libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev` first.
