@@ -45,9 +45,15 @@ pub struct Preview {
     pub body: String,
     /// A one-off fix to run from the preview, on server `.0`.
     pub run: Option<(usize, harden::OneOff)>,
+    /// How it runs, shown under the commands.
+    pub note: &'static str,
 }
 
-fn now() -> String {
+/// The preview note for scripts that need root.
+pub const AS_ROOT: &str =
+    "Runs as root (or with sudo -n). Nothing runs until you press the button.";
+
+pub fn now() -> String {
     jiff::ZonedDateTime::now()
         .strftime("%Y-%m-%d %H:%M")
         .to_string()
@@ -197,6 +203,7 @@ impl Rackline {
             title: format!("What \"Lock it in\" runs on {}", u.server.name),
             body: harden::script(&pins, &u.server, &u.facts),
             run: None,
+            note: AS_ROOT,
         });
         cx.notify();
     }
@@ -1413,7 +1420,11 @@ impl Rackline {
                 .justify_center()
                 .child(
                     glass(&t)
-                        .bg(if t.mode == Mode::Dark { c(0x0E1113) } else { c(0xFFFFFF) })
+                        .bg(if t.mode == Mode::Dark {
+                            c(0x0E1113)
+                        } else {
+                            c(0xFFFFFF)
+                        })
                         .w(px(760.))
                         .max_h(px(600.))
                         .flex()
@@ -1426,7 +1437,14 @@ impl Rackline {
                                 .items_center()
                                 .border_b_1()
                                 .border_color(t.glass_line)
-                                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(t.ink).child(p.title.clone()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.ink)
+                                        .child(p.title.clone()),
+                                )
                                 .child(
                                     div()
                                         .id("preview-close")
@@ -1456,8 +1474,16 @@ impl Rackline {
                                     let comment = l.trim_start().starts_with('#');
                                     div()
                                         .whitespace_nowrap()
-                                        .text_color(if comment { t.faint } else { t.ink.opacity(0.9) })
-                                        .child(if l.is_empty() { " ".to_string() } else { l.to_string() })
+                                        .text_color(if comment {
+                                            t.faint
+                                        } else {
+                                            t.ink.opacity(0.9)
+                                        })
+                                        .child(if l.is_empty() {
+                                            " ".to_string()
+                                        } else {
+                                            l.to_string()
+                                        })
                                 })),
                         )
                         .child(
@@ -1471,12 +1497,14 @@ impl Rackline {
                                 .gap(px(10.))
                                 .text_size(px(11.5))
                                 .text_color(t.muted)
-                                .child(div().flex_1().child("Runs as root (or with sudo -n). Nothing runs until you press the button."))
+                                .child(div().flex_1().child(p.note))
                                 .children(p.run.as_ref().map(|(ix, fix)| {
                                     let ix = *ix;
                                     let fix = fix.clone();
                                     glow_button("preview-run", "Run it", "↵").on_click(cx.listener(
-                                        move |this, _: &ClickEvent, _, cx| this.run_one_off(ix, fix.clone(), cx),
+                                        move |this, _: &ClickEvent, _, cx| {
+                                            this.run_one_off(ix, fix.clone(), cx)
+                                        },
                                     ))
                                 })),
                         ),

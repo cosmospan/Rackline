@@ -5,6 +5,7 @@ mod field;
 mod fleet;
 mod gate;
 mod harden;
+mod keys;
 mod live;
 mod pins;
 mod rack;
@@ -83,6 +84,11 @@ pub struct Rackline {
     pin_for: Option<usize>,
     /// Host key alerts you chose to keep blocked, for this session.
     hk_dismissed: std::collections::HashSet<usize>,
+    /// Who can log in, per server, and the key picked on the Keys screen.
+    keys: HashMap<usize, keys::KeyScan>,
+    key_sel: Option<String>,
+    /// Backups from the last revoke, for one-click undo.
+    revoked: Vec<(usize, String)>,
 }
 
 const RAIL: &[&str] = &[
@@ -188,6 +194,9 @@ impl Rackline {
             pin_sel: Default::default(),
             pin_for: None,
             hk_dismissed: Default::default(),
+            keys: HashMap::new(),
+            key_sel: None,
+            revoked: vec![],
         };
         Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
@@ -1288,7 +1297,15 @@ impl Render for Rackline {
             .size_full()
             .font_family(SANS)
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, _| this.touch()))
-            .capture_key_down(cx.listener(|this, _: &KeyDownEvent, _, _| this.touch()))
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                this.touch();
+                // Escape closes the command preview wherever focus is.
+                if ev.keystroke.key == "escape" && this.preview.is_some() {
+                    this.preview = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(body)
     }
 }
@@ -1327,6 +1344,7 @@ impl Rackline {
             Screen::Files => self.files_screen(cx).into_any_element(),
             Screen::Pins => self.pins_screen(window, cx),
             Screen::Security => self.security_screen(window, cx),
+            Screen::Keys => self.keys_screen(cx),
             other => self.todo_screen(other),
         };
         let sidebar: Option<AnyElement> = match self.screen {
@@ -1334,6 +1352,7 @@ impl Rackline {
                 Some(self.rack_sidebar(cx).into_any_element())
             }
             Screen::Security => Some(self.security_sidebar(cx)),
+            Screen::Keys => Some(self.keys_sidebar(cx)),
             _ => None,
         };
         let with_sidebar = self.screen != Screen::Rack;

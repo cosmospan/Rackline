@@ -168,6 +168,8 @@ impl Rackline {
         }
         self.session = None;
         self.fleet.clear();
+        self.keys.clear();
+        self.revoked.clear();
         self.selected = 0;
         self.screen = Screen::Rack;
         self.locked_at = Some(now_hm());

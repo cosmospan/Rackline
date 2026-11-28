@@ -225,6 +225,7 @@ impl Rackline {
                 title: format!("{} on {}", o.title, u.server.name),
                 body: o.script.clone(),
                 run: Some((ix, o)),
+                note: crate::pins::AS_ROOT,
             });
         } else if kind == Kind::Backups {
             self.screen = Screen::Backups;

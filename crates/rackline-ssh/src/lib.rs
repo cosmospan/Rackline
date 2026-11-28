@@ -8,6 +8,7 @@
 //! entries. An unknown or changed key is an error, never a silent accept.
 
 mod client;
+pub mod keys;
 mod probe;
 pub mod sftp;
 mod shell;

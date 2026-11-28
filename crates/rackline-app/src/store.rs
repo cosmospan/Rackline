@@ -225,6 +225,9 @@ pub struct LocalKey {
     pub file: String,
     /// A FIDO security key (`sk-…`), such as a YubiKey.
     pub hardware: bool,
+    /// The public key's base64 blob, which is how it shows up on servers.
+    pub blob: String,
+    pub comment: String,
 }
 
 pub fn local_keys() -> Vec<LocalKey> {
@@ -241,8 +244,11 @@ pub fn local_keys() -> Vec<LocalKey> {
             let text = std::fs::read_to_string(e.path()).ok()?;
             let mut it = text.split_whitespace();
             let kind = it.next()?.to_string();
-            let _b64 = it.next()?;
+            let blob = it.next()?.to_string();
+            let comment = it.collect::<Vec<_>>().join(" ");
             Some(LocalKey {
+                blob,
+                comment,
                 file: e
                     .path()
                     .file_stem()
