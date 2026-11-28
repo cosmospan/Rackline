@@ -22,7 +22,7 @@ pub enum HostKeyError {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ProbeError {
+pub enum SshError {
     #[error(transparent)]
     HostKey(#[from] HostKeyError),
     #[error("could not authenticate as {0}. Load your key into ssh-agent or set IdentityFile.")]
@@ -33,11 +33,21 @@ pub enum ProbeError {
     Key(#[from] keys::Error),
     #[error("timed out")]
     Timeout,
+    #[error("sftp: {0}")]
+    Sftp(String),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Refused(String),
 }
 
+/// Kept for milestone-1 callers.
+pub type ProbeError = SshError;
+
 /// Strict host key policy: the key must already be in `known_hosts`.
-struct Strict {
+pub(crate) struct Strict {
     host: String,
+    port: u16,
     known: Vec<KnownHost>,
     /// Why the key was refused, shared so the caller can explain it.
     verdict: Arc<Mutex<Option<HostKeyError>>>,
@@ -52,14 +62,15 @@ impl Strict {
             ours.next().unwrap_or_default(),
             ours.next().unwrap_or_default(),
         );
-        let names = [self.host.clone(), format!("[{}]", self.host)];
+        // OpenSSH writes port-22 hosts bare and other ports as `[host]:port`.
+        let name = if self.port == 22 {
+            self.host.clone()
+        } else {
+            format!("[{}]:{}", self.host, self.port)
+        };
         let mut same_host_other_key = false;
         for k in &self.known {
-            if !k.hosts.iter().any(|h| {
-                names
-                    .iter()
-                    .any(|n| h == n || h.starts_with(&format!("{n}:")))
-            }) {
+            if !k.hosts.iter().any(|h| host_matches(h, &name)) {
                 continue;
             }
             if k.key_type == ty && k.key_b64 == b64 {
@@ -109,7 +120,29 @@ impl client::Handler for Strict {
     }
 }
 
-async fn authenticate(session: &mut Handle<Strict>, server: &Server) -> Result<(), ProbeError> {
+/// Does a known_hosts host entry name `name`? Handles hashed `|1|salt|hash`
+/// entries (the default on Debian and Ubuntu) as well as plain names.
+fn host_matches(entry: &str, name: &str) -> bool {
+    use base64::Engine as _;
+    use hmac::Mac as _;
+    let Some(rest) = entry.strip_prefix("|1|") else {
+        return entry == name;
+    };
+    let Some((salt, hash)) = rest.split_once('|') else {
+        return false;
+    };
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let (Ok(salt), Ok(hash)) = (b64.decode(salt), b64.decode(hash)) else {
+        return false;
+    };
+    let Ok(mut mac) = hmac::Hmac::<sha1::Sha1>::new_from_slice(&salt) else {
+        return false;
+    };
+    mac.update(name.as_bytes());
+    mac.verify_slice(&hash).is_ok()
+}
+
+async fn authenticate(session: &mut Handle<Strict>, server: &Server) -> Result<(), SshError> {
     // 1. ssh-agent (covers YubiKey / FIDO keys and 1Password-style agents).
     #[cfg(unix)]
     if let Ok(mut agent) = keys::agent::client::AgentClient::connect_env().await {
@@ -145,7 +178,7 @@ async fn authenticate(session: &mut Handle<Strict>, server: &Server) -> Result<(
             return Ok(());
         }
     }
-    Err(ProbeError::Auth(server.user.clone()))
+    Err(SshError::Auth(server.user.clone()))
 }
 
 fn expand_home(p: &str) -> String {
@@ -155,26 +188,34 @@ fn expand_home(p: &str) -> String {
     }
 }
 
-/// Connect, verify the host key strictly, run the read-only probe, disconnect.
-pub async fn probe_server(
-    server: &Server,
-    known_hosts: Vec<KnownHost>,
-) -> Result<Facts, ProbeError> {
+/// An authenticated SSH connection whose host key passed the strict check.
+/// Shells, SFTP and stats all open their own channel on it.
+pub struct Connection {
+    pub(crate) handle: Handle<Strict>,
+    pub(crate) server: Server,
+}
+
+/// Connect, verify the host key strictly against `known_hosts`, authenticate.
+pub async fn connect(server: &Server, known_hosts: Vec<KnownHost>) -> Result<Connection, SshError> {
     let config = Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(20)),
+        // Interactive sessions sit idle; keepalives detect a dead link instead.
+        inactivity_timeout: None,
+        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_max: 3,
         ..Default::default()
     });
     let verdict = Arc::new(Mutex::new(None));
     let handler = Strict {
         host: server.host.clone(),
+        port: server.port,
         known: known_hosts,
         verdict: verdict.clone(),
     };
     let addr = (server.host.as_str(), server.port);
 
     let connect = client::connect(config, addr, handler);
-    let mut session = match tokio::time::timeout(Duration::from_secs(15), connect).await {
-        Err(_) => return Err(ProbeError::Timeout),
+    let mut handle = match tokio::time::timeout(Duration::from_secs(15), connect).await {
+        Err(_) => return Err(SshError::Timeout),
         Ok(Ok(s)) => s,
         Ok(Err(e)) => {
             // Prefer the plain-language host key verdict over russh's generic error.
@@ -184,22 +225,56 @@ pub async fn probe_server(
             return Err(e.into());
         }
     };
-    authenticate(&mut session, server).await?;
+    authenticate(&mut handle, server).await?;
+    Ok(Connection {
+        handle,
+        server: server.clone(),
+    })
+}
 
-    let mut ch = session.channel_open_session().await?;
-    ch.exec(true, PROBE).await?;
-    let mut out = Vec::new();
-    while let Some(msg) = ch.wait().await {
-        match msg {
-            ChannelMsg::Data { data } => out.extend_from_slice(&data),
-            ChannelMsg::ExitStatus { .. } | ChannelMsg::Eof | ChannelMsg::Close => {}
-            _ => {}
-        }
+impl Connection {
+    pub fn server(&self) -> &Server {
+        &self.server
     }
-    let _ = session
-        .disconnect(russh::Disconnect::ByApplication, "", "en")
-        .await;
-    Ok(parse_probe(&String::from_utf8_lossy(&out)))
+
+    /// Run a command and collect its stdout. Only used with Rackline's own
+    /// read-only scripts.
+    pub(crate) async fn run(&self, script: &str) -> Result<String, SshError> {
+        let mut ch = self.handle.channel_open_session().await?;
+        ch.exec(true, script).await?;
+        let mut out = Vec::new();
+        let read = async {
+            while let Some(msg) = ch.wait().await {
+                if let ChannelMsg::Data { data } = msg {
+                    out.extend_from_slice(&data);
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), read)
+            .await
+            .map_err(|_| SshError::Timeout)?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// The read-only security probe.
+    pub async fn probe(&self) -> Result<Facts, SshError> {
+        Ok(parse_probe(&self.run(PROBE).await?))
+    }
+
+    pub async fn close(&self) {
+        let _ = self
+            .handle
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await;
+    }
+}
+
+/// Connect, verify the host key strictly, run the read-only probe, disconnect.
+pub async fn probe_server(server: &Server, known_hosts: Vec<KnownHost>) -> Result<Facts, SshError> {
+    let conn = connect(server, known_hosts).await?;
+    let facts = conn.probe().await;
+    conn.close().await;
+    facts
 }
 
 #[cfg(test)]
@@ -219,8 +294,13 @@ mod tests {
     }
 
     fn strict(host: &str, kh: &str) -> Strict {
+        strict_port(host, 22, kh)
+    }
+
+    fn strict_port(host: &str, port: u16, kh: &str) -> Strict {
         Strict {
             host: host.into(),
+            port,
             known: parse_known_hosts(kh),
             verdict: Default::default(),
         }
@@ -254,6 +334,25 @@ mod tests {
     }
 
     #[test]
+    fn hashed_known_hosts_entries_match() {
+        use base64::Engine as _;
+        use hmac::Mac as _;
+        let k = key(5);
+        let salt = [7u8; 20];
+        let mut mac = hmac::Hmac::<sha1::Sha1>::new_from_slice(&salt).unwrap();
+        mac.update(b"203.0.113.42");
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let field = format!(
+            "|1|{}|{}",
+            b64.encode(salt),
+            b64.encode(mac.finalize().into_bytes())
+        );
+        let kh = line(&field, &k);
+        assert_eq!(strict("203.0.113.42", &kh).check(&k), Ok(()));
+        assert!(strict("203.0.113.43", &kh).check(&k).is_err());
+    }
+
+    #[test]
     fn revoked_key_is_refused() {
         let k = key(3);
         let kh = format!("@revoked {}", line("10.0.0.5", &k));
@@ -264,11 +363,12 @@ mod tests {
     }
 
     #[test]
-    fn non_standard_port_entries_match() {
+    fn non_standard_port_entries_match_only_their_port() {
         let k = key(4);
-        assert_eq!(
-            strict("10.0.0.5", &line("[10.0.0.5]:2222", &k)).check(&k),
-            Ok(())
-        );
+        let kh = line("[10.0.0.5]:2222", &k);
+        assert_eq!(strict_port("10.0.0.5", 2222, &kh).check(&k), Ok(()));
+        // The same key recorded for port 2222 must not vouch for port 22 or 2200.
+        assert!(strict("10.0.0.5", &kh).check(&k).is_err());
+        assert!(strict_port("10.0.0.5", 2200, &kh).check(&k).is_err());
     }
 }

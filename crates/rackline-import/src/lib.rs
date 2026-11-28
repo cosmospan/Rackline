@@ -164,7 +164,7 @@ fn resolve(blocks: &[Block], alias: &str) -> Candidate {
 /// A trusted host key line from `known_hosts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownHost {
-    /// Plain host names, or empty if the entry is hashed (`|1|...`).
+    /// Plain host names, or the single raw `|1|salt|hash` field if hashed.
     pub hosts: Vec<String>,
     pub hashed: bool,
     pub key_type: String,
@@ -191,7 +191,7 @@ pub fn parse_known_hosts(text: &str) -> Vec<KnownHost> {
             let key_b64 = parts.next()?.to_string();
             let hashed = hosts_field.starts_with("|1|");
             let hosts = if hashed {
-                vec![]
+                vec![hosts_field.to_string()]
             } else {
                 hosts_field.split(',').map(str::to_string).collect()
             };
@@ -332,7 +332,7 @@ garbage
         let k = parse_known_hosts(kh);
         assert_eq!(k.len(), 3);
         assert_eq!(k[0].hosts, ["49.12.0.10", "prod-api-01"]);
-        assert!(k[1].hashed && k[1].hosts.is_empty());
+        assert!(k[1].hashed && k[1].hosts == ["|1|abc=|def="]);
         assert!(k[2].revoked);
     }
 }
