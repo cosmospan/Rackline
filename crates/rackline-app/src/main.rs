@@ -4,9 +4,12 @@ mod assets;
 mod field;
 mod fleet;
 mod gate;
+mod harden;
 mod live;
+mod pins;
 mod rack;
 mod screens;
+mod security;
 mod server;
 mod settings;
 mod store;
@@ -70,6 +73,16 @@ pub struct Rackline {
     system_mode: Mode,
     /// When the last read-only scan finished.
     last_scan: Option<std::time::Instant>,
+    /// Racking a new server, step by step.
+    add: Option<pins::AddFlow>,
+    /// A change being applied, and the commands shown before it runs.
+    job: Option<pins::Job>,
+    preview: Option<pins::Preview>,
+    /// Pins picked on the Set the pins screen, and for which server.
+    pin_sel: std::collections::HashSet<harden::Pin>,
+    pin_for: Option<usize>,
+    /// Host key alerts you chose to keep blocked, for this session.
+    hk_dismissed: std::collections::HashSet<usize>,
 }
 
 const RAIL: &[&str] = &[
@@ -169,6 +182,12 @@ impl Rackline {
             toast: None,
             system_mode: Mode::Dark,
             last_scan: None,
+            add: None,
+            job: None,
+            preview: None,
+            pin_sel: Default::default(),
+            pin_for: None,
+            hk_dismissed: Default::default(),
         };
         Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
@@ -188,6 +207,11 @@ impl Rackline {
                 "settings" => Screen::Settings,
                 _ => Screen::Rack,
             };
+        }
+        if let Ok(name) = std::env::var("RACKLINE_SELECT") {
+            if let Some(i) = this.fleet.iter().position(|u| u.server.name == name) {
+                this.selected = i;
+            }
         }
         if mode.as_deref() == Some("light") {
             this.data.settings.theme = ThemePref::Light;
@@ -376,10 +400,14 @@ impl Rackline {
                     0 => Some(Screen::Rack),
                     1 => Some(Screen::Terminal),
                     2 => Some(Screen::Files),
+                    3 => Some(Screen::Security),
+                    4 => Some(Screen::Backups),
+                    5 => Some(Screen::Keys),
+                    6 => Some(Screen::Agent),
                     _ => None,
                 };
-                let on =
-                    target == Some(self.screen) || (i == 0 && self.screen == Screen::Dashboard);
+                let on = target == Some(self.screen)
+                    || (i == 0 && matches!(self.screen, Screen::Dashboard | Screen::Pins));
                 let alert = *name == "shield-half";
                 div()
                     .id(SharedString::from(format!("nav-{i}")))
@@ -483,7 +511,8 @@ impl Rackline {
                             .size(px(34.))
                             .child(
                                 server::ring(
-                                    14. / 15.,
+                                    self.lock_in_min() as f32
+                                        / self.data.settings.lock_after_min.max(1) as f32,
                                     rack::c(0x3DD68C),
                                     rack::c(0x3DD68C),
                                     hsla(0., 0., if t.mode == Mode::Dark { 1. } else { 0. }, 0.07),
@@ -501,11 +530,16 @@ impl Rackline {
                                     .font_family(MONO)
                                     .text_size(px(9.5))
                                     .text_color(t.ink)
-                                    .child("14m"),
+                                    .child(format!("{}m", self.lock_in_min())),
                             ),
                     )
                     .child(
                         div()
+                            .id("avatar")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                                this.go(Screen::Settings, w, cx)
+                            }))
                             .size(px(34.))
                             .rounded(px(11.))
                             .bg(if t.mode == Mode::Dark {
@@ -534,7 +568,7 @@ impl Rackline {
             )
     }
 
-    fn header(&self) -> impl IntoElement {
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let fixable = self
             .fleet
@@ -625,9 +659,18 @@ impl Rackline {
             )
             .child(
                 div()
+                    .id("fix-safely")
                     .h(px(34.))
                     .px(px(16.))
                     .rounded(px(9.))
+                    .when(fixable == 0, |d| d.opacity(0.45))
+                    .when(fixable > 0, |d| d.cursor_pointer())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if fixable > 0 {
+                            this.screen = Screen::Security;
+                            cx.notify();
+                        }
+                    }))
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(rgb(0xFFC24D), 0.),
@@ -646,7 +689,10 @@ impl Rackline {
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.accent_ink)
-                    .child(format!("Fix {fixable} things safely"))
+                    .child(match fixable {
+                        1 => "Fix 1 thing safely".to_string(),
+                        n => format!("Fix {n} things safely"),
+                    })
                     .child(
                         div()
                             .px(px(5.))
@@ -679,7 +725,15 @@ impl Rackline {
         let mut slots: Vec<AnyElement> = Vec::new();
         // Empty slots and blanking panels first, so a pulled-out server draws over them.
         if used < RACK_U {
-            slots.push(rack::open_slot(used, RACK_U - used).into_any_element());
+            slots.push(
+                rack::open_slot(used, RACK_U - used)
+                    .id("open-slot")
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.start_add(window, cx)),
+                    )
+                    .into_any_element(),
+            );
             for k in used + 1..RACK_U {
                 slots.push(rack::blank(k, k == RACK_U - 1).into_any_element());
             }
@@ -768,9 +822,44 @@ impl Rackline {
         )
     }
 
-    fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn inspector(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let u = &self.fleet[self.selected];
+        let Some(u) = self.fleet.get(self.selected) else {
+            return server::glass(&t)
+                .w(px(334.))
+                .p(px(20.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.muted)
+                        .child("EMPTY RACK"),
+                )
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.ink)
+                        .child("Rack your first server"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(t.muted)
+                        .child("Rackline signs in with your SSH key, checks the host key and reads the server. Nothing is installed on it."),
+                )
+                .child(
+                    div().mt(px(6.)).flex().child(
+                        server::glow_button("first-server", "Rack a server", "⌘N").on_click(
+                            cx.listener(|this, _: &ClickEvent, w, cx| this.start_add(w, cx)),
+                        ),
+                    ),
+                )
+                .into_any_element();
+        };
         let col = sev_color(&t, u.status());
         let u_no = RACK_U.max(1) - self.u_positions()[self.selected];
         let soft_red: Hsla = rgb(0xFF9A9E).into();
@@ -815,7 +904,11 @@ impl Rackline {
         };
         let login = match &u.facts.last_login {
             Some(l) => (
-                format!("{} · {}h · {}", l.user, l.hours_ago, l.from),
+                if l.hours_ago == u32::MAX {
+                    format!("{} · {}", l.user, l.from)
+                } else {
+                    format!("{} · {}h ago · {}", l.user, l.hours_ago, l.from)
+                },
                 if l.user == "root" { t.warn } else { t.muted },
             ),
             None => ("unknown".into(), t.faint),
@@ -1172,6 +1265,7 @@ impl Rackline {
                         "open to the internet",
                     )),
             )
+            .into_any_element()
     }
 }
 
@@ -1201,7 +1295,9 @@ impl Render for Rackline {
 
 impl Rackline {
     fn app_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let adding = self.screen == Screen::Pins && self.add.is_some();
         if self.fleet.is_empty()
+            && !adding
             && matches!(
                 self.screen,
                 Screen::Dashboard | Screen::Terminal | Screen::Files | Screen::Pins
@@ -1216,7 +1312,7 @@ impl Rackline {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(self.header())
+                .child(self.header(cx))
                 .child(
                     div()
                         .flex()
@@ -1229,12 +1325,18 @@ impl Rackline {
             Screen::Dashboard => self.dashboard(cx).into_any_element(),
             Screen::Terminal => self.terminal(window, cx).into_any_element(),
             Screen::Files => self.files_screen(cx).into_any_element(),
+            Screen::Pins => self.pins_screen(window, cx),
+            Screen::Security => self.security_screen(window, cx),
             other => self.todo_screen(other),
         };
-        let with_sidebar = matches!(
-            self.screen,
-            Screen::Dashboard | Screen::Terminal | Screen::Files
-        );
+        let sidebar: Option<AnyElement> = match self.screen {
+            Screen::Dashboard | Screen::Terminal | Screen::Files => {
+                Some(self.rack_sidebar(cx).into_any_element())
+            }
+            Screen::Security => Some(self.security_sidebar(cx)),
+            _ => None,
+        };
+        let with_sidebar = self.screen != Screen::Rack;
         let (pad_x, pad_t, pad_b) = if with_sidebar {
             (26., 22., 20.)
         } else {
@@ -1274,7 +1376,7 @@ impl Rackline {
                     .flex()
                     .min_h_0()
                     .child(self.rail(cx))
-                    .when(with_sidebar, |d| d.child(self.rack_sidebar(cx)))
+                    .children(sidebar)
                     .child(
                         div()
                             .flex_1()
@@ -1287,7 +1389,66 @@ impl Rackline {
                             .child(page),
                     ),
             )
+            .children(self.status_bar(cx))
             .into_any_element()
+    }
+
+    /// A one-line note at the bottom: the running fix, or the last message.
+    fn status_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = self.theme;
+        let (text, col, busy) = match (&self.job, &self.toast) {
+            (Some(j), _) if self.screen != Screen::Pins => match &j.state {
+                pins::JobState::Running(what) => (format!("{} · {what}…", j.title), t.accent, true),
+                pins::JobState::Done { ok, msg } => (
+                    format!("{} · {msg}", j.title),
+                    if *ok { t.ok } else { t.danger },
+                    false,
+                ),
+            },
+            (_, Some(m)) => (m.clone(), t.muted, false),
+            _ => return None,
+        };
+        Some(
+            div()
+                .absolute()
+                .bottom(px(14.))
+                .left(px(80.))
+                .right(px(16.))
+                .flex()
+                .justify_center()
+                .child(
+                    server::glass(&t)
+                        .bg(if t.mode == Mode::Dark {
+                            rack::c(0x101315)
+                        } else {
+                            rack::c(0xFFFFFF)
+                        })
+                        .h(px(36.))
+                        .px(px(14.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(icon(if busy { "loader" } else { "info" }, 13., col))
+                        .child(div().text_size(px(12.)).text_color(t.ink).child(text))
+                        .child(
+                            div()
+                                .id("status-close")
+                                .ml(px(6.))
+                                .cursor_pointer()
+                                .child(icon("x", 12., t.muted))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    if this.job.as_ref().is_some_and(|j| {
+                                        matches!(j.state, pins::JobState::Done { .. })
+                                    }) {
+                                        this.job = None;
+                                    }
+                                    this.toast = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// "CHECKED OVER SSH 40 S AGO · …" from the real scan time.

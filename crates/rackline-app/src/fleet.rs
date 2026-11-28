@@ -128,6 +128,13 @@ fn unit(
     server.user = "deploy".into();
     server.label = Some(label.into());
     server.production = prod;
+    let mut facts = facts;
+    // Every demo box is a Debian/Ubuntu VPS with sshd_config.d.
+    facts.apt = true;
+    facts.sshd_dropins = true;
+    if facts.user.as_deref() == Some("root") {
+        server.user = "root".into();
+    }
     let assessment = assess(&facts);
     Unit {
         server,
@@ -171,6 +178,11 @@ pub fn demo() -> Vec<Unit> {
                 }),
                 root_login: Some(true),
                 password_auth: Some(true),
+                firewall_active: Some(true),
+                fail2ban_active: Some(false),
+                auto_updates: Some(true),
+                failed_logins_24h: Some(3412),
+                user: Some("root".into()),
                 ..Default::default()
             },
         ),

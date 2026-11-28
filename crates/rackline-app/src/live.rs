@@ -80,6 +80,10 @@ pub struct Live {
     /// What happened on this server in this session, newest last: local
     /// time and a plain sentence. Shown as the dashboard's live audit.
     pub events: Vec<(String, String)>,
+    /// Set when the connection was refused over the host key.
+    pub host_key: Option<rackline_ssh::HostKeyError>,
+    /// Unique per connection attempt, so tasks of a replaced one stop.
+    pub id: u64,
 }
 
 impl Live {
@@ -97,22 +101,61 @@ impl Live {
             shell: None,
             files: None,
             events: Vec::new(),
+            host_key: None,
+            id: 0,
         }
     }
 }
 
 impl Rackline {
+    /// `~/.ssh/known_hosts` plus the keys you pinned in the vault.
+    pub fn trusted_keys(&self) -> Vec<KnownHost> {
+        let mut v = self.known.clone();
+        for p in &self.data.pins {
+            let mut it = p.key.split_whitespace();
+            if let (Some(ty), Some(b64)) = (it.next(), it.next()) {
+                v.push(KnownHost {
+                    hosts: vec![p.host.clone()],
+                    hashed: false,
+                    key_type: ty.to_string(),
+                    key_b64: b64.to_string(),
+                    revoked: false,
+                });
+            }
+        }
+        v
+    }
+
+    /// Forget a server's connection so the next look reconnects.
+    pub fn reconnect(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(l) = self.live.remove(&ix) {
+            if let Some(c) = l.conn {
+                rt().spawn(async move { c.close().await });
+            }
+        }
+        if let Some(u) = self.fleet.get_mut(ix) {
+            if !u.is_demo() {
+                u.scan = Scan::Pending;
+            }
+        }
+        self.ensure_live(ix, cx);
+    }
+
     /// Make sure unit `ix` has a connection (or one on the way). Demo units
     /// never connect: their hosts are documentation addresses.
     pub fn ensure_live(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.fleet[ix].is_demo() || self.live.contains_key(&ix) {
             return;
         }
-        self.live.insert(ix, Live::new());
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let lid = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut l = Live::new();
+        l.id = lid;
+        self.live.insert(ix, l);
         // Locking the vault bumps the epoch; tasks from before then stop.
         let ep = self.epoch;
         let server = self.fleet[ix].server.clone();
-        let known = self.known.clone();
+        let known = self.trusted_keys();
         cx.spawn(async move |this, cx| {
             let res = rt()
                 .spawn(async move { rackline_ssh::connect(&server, known).await })
@@ -121,12 +164,17 @@ impl Rackline {
                 Ok(Ok(c)) => Arc::new(c),
                 Ok(Err(e)) => {
                     let msg = e.to_string();
+                    let hk = match &e {
+                        rackline_ssh::SshError::HostKey(h) => Some(h.clone()),
+                        _ => None,
+                    };
                     let _ = this.update(cx, |this, cx| {
-                        if this.epoch != ep {
+                        if this.epoch != ep || this.live.get(&ix).map(|l| l.id) != Some(lid) {
                             return;
                         }
                         if let Some(l) = this.live.get_mut(&ix) {
                             l.link = Link::Failed(msg.clone());
+                            l.host_key = hk;
                         }
                         if let Some(u) = this.fleet.get_mut(ix) {
                             u.scan = Scan::Failed(msg);
@@ -137,7 +185,7 @@ impl Rackline {
                 }
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| {
-                        if this.epoch != ep {
+                        if this.epoch != ep || this.live.get(&ix).map(|l| l.id) != Some(lid) {
                             return;
                         }
                         if let Some(l) = this.live.get_mut(&ix) {
@@ -149,7 +197,7 @@ impl Rackline {
                 }
             };
             let current = this.update(cx, |this, cx| {
-                if this.epoch != ep {
+                if this.epoch != ep || this.live.get(&ix).map(|l| l.id) != Some(lid) {
                     return false;
                 }
                 if let Some(l) = this.live.get_mut(&ix) {
@@ -171,7 +219,7 @@ impl Rackline {
             let c = conn.clone();
             if let Ok(Ok(facts)) = rt().spawn(async move { c.probe().await }).await {
                 let _ = this.update(cx, |this, cx| {
-                    if this.epoch != ep {
+                    if this.epoch != ep || this.live.get(&ix).map(|l| l.id) != Some(lid) {
                         return;
                     }
                     let Some(u) = this.fleet.get_mut(ix) else {
@@ -180,6 +228,8 @@ impl Rackline {
                     u.scanned(facts);
                     let n = u.assessment.findings.len();
                     this.last_scan = Some(Instant::now());
+                    this.record_score();
+                    this.save_vault();
                     if let Some(l) = this.live.get_mut(&ix) {
                         l.log(format!("Read-only scan · {n} to review"));
                     }
@@ -208,7 +258,7 @@ impl Rackline {
                 prev = Some((s, at));
                 let alive = this
                     .update(cx, |this, cx| {
-                        if this.epoch != ep {
+                        if this.epoch != ep || this.live.get(&ix).map(|l| l.id) != Some(lid) {
                             return false;
                         }
                         let Some(l) = this.live.get_mut(&ix) else {

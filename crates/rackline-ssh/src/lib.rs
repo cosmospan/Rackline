@@ -13,7 +13,7 @@ pub mod sftp;
 mod shell;
 pub mod stats;
 
-pub use client::{connect, probe_server, Connection, HostKeyError, ProbeError, SshError};
+pub use client::{connect, probe_server, Connection, Exec, HostKeyError, ProbeError, SshError};
 pub use probe::{parse_probe, PROBE};
 pub use shell::{Shell, ShellEvent, ShellInput};
 pub use stats::{Sample, Stats, STATS};

@@ -13,7 +13,14 @@ systemctl --failed --no-legend --plain 2>/dev/null | awk '{sub(".service","",$1)
 ss -Hltnp 2>/dev/null | awk '{print "listen="$4" "$6}'
 cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | awk 'tolower($1)=="permitrootlogin"||tolower($1)=="passwordauthentication"{print "sshd_"tolower($1)"="tolower($2)}'
 for s in ufw firewalld nftables fail2ban unattended-upgrades; do echo "svc_$s=$(systemctl is-active $s 2>/dev/null)"; done
-last -n 1 -i -w 2>/dev/null | awk 'NR==1 && $1!="" && $1!="wtmp"{print "last="$1" "$3}'
+last -n 1 -i -w --time-format iso 2>/dev/null | awk 'NR==1 && $1!="" && $1!="wtmp"{print $1" "$3" "$4}' | { read -r u h ts || exit 0; t=$(date -d "$ts" +%s 2>/dev/null) && echo "last=$u $h $(( ($(date +%s) - t) / 3600 ))" || echo "last=$u $h"; }
+echo "user=$(id -un)"
+[ "$(id -u)" = 0 ] && echo admin=1
+command -v apt-get >/dev/null 2>&1 && echo pkg=apt
+grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config.d' /etc/ssh/sshd_config 2>/dev/null && echo sshd_dropins=1
+if [ "$(id -u)" = 0 ] || id -nG 2>/dev/null | grep -qwE 'adm|systemd-journal'; then
+  echo "failed_logins=$(journalctl -u ssh -u sshd --since '24 hours ago' --no-pager -q 2>/dev/null | grep -cE 'Failed password|Invalid user')"
+fi
 "#;
 
 fn pct(v: &str) -> Option<u8> {
@@ -84,13 +91,19 @@ pub fn parse_probe(out: &str) -> Facts {
             }
             "svc_fail2ban" => f.fail2ban_active = Some(v == "active"),
             "svc_unattended-upgrades" => f.auto_updates = Some(v == "active"),
+            "user" if !v.is_empty() => f.user = Some(v.to_string()),
+            "admin" => f.can_sudo = Some(v == "1"),
+            "pkg" => f.apt = v == "apt",
+            "sshd_dropins" => f.sshd_dropins = v == "1",
+            "failed_logins" => f.failed_logins_24h = v.parse().ok(),
             "last" => {
                 let mut it = v.split_whitespace();
                 if let (Some(user), Some(from)) = (it.next(), it.next()) {
                     f.last_login = Some(Login {
                         user: user.into(),
                         from: from.into(),
-                        hours_ago: u32::MAX,
+                        // u32::MAX when the server could not tell the time.
+                        hours_ago: it.next().and_then(|h| h.parse().ok()).unwrap_or(u32::MAX),
                     });
                 }
             }
@@ -129,7 +142,12 @@ svc_firewalld=inactive
 svc_nftables=inactive
 svc_fail2ban=inactive
 svc_unattended-upgrades=inactive
-last=root 45.12.0.9
+last=root 45.12.0.9 3
+user=root
+admin=1
+pkg=apt
+sshd_dropins=1
+failed_logins=812
 garbage line
 weird=
 "#;
@@ -137,6 +155,10 @@ weird=
     #[test]
     fn parses_a_fresh_vps() {
         let f = parse_probe(FRESH_UBUNTU);
+        assert_eq!(f.user.as_deref(), Some("root"));
+        assert_eq!(f.can_sudo, Some(true));
+        assert!(f.apt && f.sshd_dropins);
+        assert_eq!(f.failed_logins_24h, Some(812));
         assert_eq!(f.os.as_deref(), Some("Ubuntu 24.04.1 LTS"));
         assert_eq!((f.disk_used_pct, f.mem_used_pct), (Some(71), Some(48)));
         assert_eq!((f.updates_pending, f.security_updates), (Some(23), Some(9)));
@@ -150,6 +172,7 @@ weird=
         assert_eq!(f.firewall_active, Some(false));
         assert_eq!(f.fail2ban_active, Some(false));
         assert_eq!(f.last_login.as_ref().unwrap().user, "root");
+        assert_eq!(f.last_login.as_ref().unwrap().hours_ago, 3);
     }
 
     #[test]

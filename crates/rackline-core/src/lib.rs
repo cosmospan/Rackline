@@ -7,5 +7,5 @@
 pub mod assess;
 pub mod model;
 
-pub use assess::{assess, Assessment, Finding, Severity};
+pub use assess::{assess, checks, Assessment, Finding, Kind, Severity};
 pub use model::{Backups, Facts, Login, OpenPort, Server};

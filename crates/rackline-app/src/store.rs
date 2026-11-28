@@ -19,6 +19,48 @@ pub struct VaultData {
     pub settings: Settings,
     /// Local time of the last unlock, shown on the lock screen.
     pub last_unlock: Option<String>,
+    /// Host keys you verified in Rackline, used next to `~/.ssh/known_hosts`.
+    pub pins: Vec<PinnedKey>,
+    /// One fleet score per day, newest last, for the Security sparkline.
+    pub score_log: Vec<(String, u8)>,
+    /// The hardening runs Rackline made, newest last, so they can be undone.
+    pub changes: Vec<Change>,
+}
+
+/// A host key verified by you and pinned in the vault.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PinnedKey {
+    /// `host` for port 22, `[host]:port` otherwise, as in known_hosts.
+    pub host: String,
+    /// `type base64`.
+    pub key: String,
+    pub fingerprint: String,
+    pub added: String,
+}
+
+/// One change Rackline made to a server, with where its backup lives.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Change {
+    pub server: String,
+    pub when: String,
+    pub what: String,
+    /// Remote folder holding the backup and `undo.sh`.
+    pub backup: String,
+}
+
+impl VaultData {
+    /// Record today's fleet score, keeping a month.
+    pub fn log_score(&mut self, score: u8) {
+        let today = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
+        match self.score_log.last_mut() {
+            Some((d, s)) if *d == today => *s = score,
+            _ => self.score_log.push((today, score)),
+        }
+        let n = self.score_log.len();
+        if n > 30 {
+            self.score_log.drain(..n - 30);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

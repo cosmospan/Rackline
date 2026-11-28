@@ -188,11 +188,14 @@ impl Rackline {
         let Some(path) = store::vault_path() else {
             return;
         };
+        // A server still in the add flow is saved only once it is slotted in.
+        let adding = self.add.as_ref().and_then(|f| f.ix);
         self.data.servers = self
             .fleet
             .iter()
-            .filter(|u| !u.is_demo())
-            .map(|u| u.server.clone())
+            .enumerate()
+            .filter(|(i, u)| !u.is_demo() && Some(*i) != adding)
+            .map(|(_, u)| u.server.clone())
             .collect();
         if let Err(e) = s.save_file(&path, &self.data) {
             self.toast = Some(format!("Could not save the vault: {e}"));
@@ -347,6 +350,9 @@ impl Rackline {
                 .focus(window, cx),
             (FieldId::ConfirmPassword, FieldEvent::Submit) => self.create_vault(cx),
             (FieldId::Unlock, FieldEvent::Changed) => self.unlock_err = None,
+            (FieldId::AddHost | FieldId::AddUser | FieldId::AddName, FieldEvent::Submit) => {
+                self.add_server_submit(cx)
+            }
             _ => {}
         }
         cx.stop_propagation();

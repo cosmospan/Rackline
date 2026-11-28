@@ -14,9 +14,20 @@ pub enum HostKeyError {
     #[error(
         "{host} is not in known_hosts. Verify its fingerprint {fingerprint} before trusting it."
     )]
-    Unknown { host: String, fingerprint: String },
+    Unknown {
+        host: String,
+        fingerprint: String,
+        /// The presented key as `type base64`, so it can be pinned once verified.
+        key: String,
+    },
     #[error("the host key for {host} CHANGED (now {fingerprint}). This can be an attack. Rackline will not connect.")]
-    Changed { host: String, fingerprint: String },
+    Changed {
+        host: String,
+        fingerprint: String,
+        /// Fingerprint of the key that was trusted before.
+        trusted: String,
+        key: String,
+    },
     #[error("the host key for {host} is revoked in known_hosts")]
     Revoked { host: String },
 }
@@ -68,7 +79,7 @@ impl Strict {
         } else {
             format!("[{}]:{}", self.host, self.port)
         };
-        let mut same_host_other_key = false;
+        let mut same_host_other_key: Option<String> = None;
         for k in &self.known {
             if !k.hosts.iter().any(|h| host_matches(h, &name)) {
                 continue;
@@ -81,20 +92,27 @@ impl Strict {
                 }
                 return Ok(());
             }
-            if k.key_type == ty {
-                same_host_other_key = true;
+            if k.key_type == ty && same_host_other_key.is_none() {
+                same_host_other_key = Some(
+                    keys::parse_public_key_base64(&k.key_b64)
+                        .map(|p| p.fingerprint(HashAlg::Sha256).to_string())
+                        .unwrap_or_else(|_| "unreadable".into()),
+                );
             }
         }
-        if same_host_other_key {
-            Err(HostKeyError::Changed {
+        let key = format!("{ty} {b64}");
+        match same_host_other_key {
+            Some(trusted) => Err(HostKeyError::Changed {
                 host: self.host.clone(),
                 fingerprint,
-            })
-        } else {
-            Err(HostKeyError::Unknown {
+                trusted,
+                key,
+            }),
+            None => Err(HostKeyError::Unknown {
                 host: self.host.clone(),
                 fingerprint,
-            })
+                key,
+            }),
         }
     }
 }
@@ -188,6 +206,20 @@ fn expand_home(p: &str) -> String {
     }
 }
 
+/// What a command printed and how it exited.
+#[derive(Debug, Clone, Default)]
+pub struct Exec {
+    pub stdout: String,
+    pub stderr: String,
+    pub status: Option<u32>,
+}
+
+impl Exec {
+    pub fn ok(&self) -> bool {
+        self.status == Some(0)
+    }
+}
+
 /// An authenticated SSH connection whose host key passed the strict check.
 /// Shells, SFTP and stats all open their own channel on it.
 pub struct Connection {
@@ -254,6 +286,37 @@ impl Connection {
             .await
             .map_err(|_| SshError::Timeout)?;
         Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Run a command that may change the server, and report how it went.
+    /// Callers show the exact command to the user before calling this.
+    pub async fn exec(&self, command: &str, timeout: Duration) -> Result<Exec, SshError> {
+        let mut ch = self.handle.channel_open_session().await?;
+        ch.exec(true, command).await?;
+        let mut out = Exec::default();
+        let read = async {
+            while let Some(msg) = ch.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => {
+                        out.stdout.push_str(&String::from_utf8_lossy(&data))
+                    }
+                    ChannelMsg::ExtendedData { data, .. } => {
+                        out.stderr.push_str(&String::from_utf8_lossy(&data))
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => out.status = Some(exit_status),
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(timeout, read)
+            .await
+            .map_err(|_| SshError::Timeout)?;
+        Ok(out)
+    }
+
+    /// Run one of Rackline's read-only scripts and return stdout.
+    pub async fn read(&self, script: &str) -> Result<String, SshError> {
+        self.run(script).await
     }
 
     /// The read-only security probe.

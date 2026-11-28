@@ -82,4 +82,14 @@ pub struct Facts {
     pub firewall_active: Option<bool>,
     pub fail2ban_active: Option<bool>,
     pub auto_updates: Option<bool>,
+    /// Who the probe ran as, and `Some(true)` when that is root. Whether a
+    /// non-root user may sudo is only checked when a fix is run.
+    pub user: Option<String>,
+    pub can_sudo: Option<bool>,
+    /// Debian or Ubuntu (apt-get), where the hardening fixes are supported.
+    pub apt: bool,
+    /// `sshd_config` includes `sshd_config.d/*.conf`.
+    pub sshd_dropins: bool,
+    /// Failed SSH logins in the last 24 hours, when the journal is readable.
+    pub failed_logins_24h: Option<u32>,
 }

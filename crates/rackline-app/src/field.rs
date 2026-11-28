@@ -44,7 +44,8 @@ impl Field {
         Self {
             text: Zeroizing::new(String::new()),
             masked,
-            focus: cx.focus_handle(),
+            // A tab stop, so Tab and Shift-Tab move between the fields on screen.
+            focus: cx.focus_handle().tab_stop(true),
             placeholder,
         }
     }

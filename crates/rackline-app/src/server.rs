@@ -261,6 +261,83 @@ fn region_of(u: &Unit) -> Option<String> {
         .and_then(|l| l.split(" · ").nth(1).map(str::to_string))
 }
 
+/// The rack rails down both sides of a sidebar, in Night shift.
+pub fn side_rail(left: bool) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(10.))
+        .map(|d| {
+            if left {
+                d.left(px(4.))
+            } else {
+                d.right(px(4.))
+            }
+        })
+        .bg(linear_gradient(
+            90.,
+            linear_color_stop(c(0x0F1214), 0.),
+            linear_color_stop(c(0x1B1F22), 1.),
+        ))
+        .border_l_1()
+        .border_r_1()
+        .border_color(hsla(0., 0., 1., 0.04))
+        .child(
+            canvas(
+                |_, _, _| (),
+                |b, _, w, _| {
+                    let h = f32::from(b.size.height);
+                    let mut y = 10.;
+                    while y < h {
+                        w.paint_quad(fill(
+                            Bounds::new(
+                                point(b.origin.x, b.origin.y + px(y)),
+                                size(b.size.width, px(4.)),
+                            ),
+                            hsla(0., 0., 0., 0.9),
+                        ));
+                        y += 22.;
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+/// The sidebar panel behind the rack list.
+pub fn side_panel(t: &Theme) -> Div {
+    let dark = t.mode == Mode::Dark;
+    div()
+        .relative()
+        .w(px(272.))
+        .flex_none()
+        .h_full()
+        .border_r_1()
+        .border_color(t.glass_line)
+        .bg(if dark {
+            linear_gradient(
+                180.,
+                linear_color_stop(c(0x0B0D0E), 0.),
+                linear_color_stop(c(0x070809), 1.),
+            )
+        } else {
+            linear_gradient(
+                180.,
+                linear_color_stop(c(0xF1EEE7), 0.),
+                linear_color_stop(c(0xEAE6DD), 1.),
+            )
+        })
+        .pt(px(14.))
+        .pb(px(14.))
+        .pl(px(22.))
+        .pr(px(20.))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .when(dark, |d| d.child(side_rail(true)).child(side_rail(false)))
+}
+
 /// Canvas: a ring gauge with a two-colour arc, as in the design's Gauge.
 pub fn ring(frac: f32, from: Hsla, to: Hsla, track: Hsla, width: f32) -> Canvas<()> {
     canvas(
@@ -869,49 +946,6 @@ impl Rackline {
                 .map(|u| led_hex(u.status()))
                 .collect()
         };
-        let rail_col = |left: bool| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(px(10.))
-                .map(|d| {
-                    if left {
-                        d.left(px(4.))
-                    } else {
-                        d.right(px(4.))
-                    }
-                })
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(c(0x0F1214), 0.),
-                    linear_color_stop(c(0x1B1F22), 1.),
-                ))
-                .border_l_1()
-                .border_r_1()
-                .border_color(hsla(0., 0., 1., 0.04))
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        |b, _, w, _| {
-                            let h = f32::from(b.size.height);
-                            let mut y = 10.;
-                            while y < h {
-                                w.paint_quad(fill(
-                                    Bounds::new(
-                                        point(b.origin.x, b.origin.y + px(y)),
-                                        size(b.size.width, px(4.)),
-                                    ),
-                                    hsla(0., 0., 0., 0.9),
-                                ));
-                                y += 22.;
-                            }
-                        },
-                    )
-                    .size_full(),
-                )
-        };
-
         let mut list = div().flex().flex_col();
         for group in ["Production", "Staging", "Personal"] {
             let members: Vec<usize> = (0..n)
@@ -974,34 +1008,7 @@ impl Rackline {
         let used: u32 = self.fleet.iter().map(|u| u.height_u as u32).sum();
         let agent = std::env::var_os("SSH_AUTH_SOCK").is_some();
 
-        div()
-            .relative()
-            .w(px(272.))
-            .flex_none()
-            .h_full()
-            .border_r_1()
-            .border_color(t.glass_line)
-            .bg(if dark {
-                linear_gradient(
-                    180.,
-                    linear_color_stop(c(0x0B0D0E), 0.),
-                    linear_color_stop(c(0x070809), 1.),
-                )
-            } else {
-                linear_gradient(
-                    180.,
-                    linear_color_stop(c(0xF1EEE7), 0.),
-                    linear_color_stop(c(0xEAE6DD), 1.),
-                )
-            })
-            .pt(px(14.))
-            .pb(px(14.))
-            .pl(px(22.))
-            .pr(px(20.))
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .when(dark, |d| d.child(rail_col(true)).child(rail_col(false)))
+        side_panel(&t)
             .child(
                 div()
                     .flex()
@@ -1131,6 +1138,11 @@ impl Rackline {
                     .when(used < RACK_U, |d| {
                         d.child(
                             div()
+                                .id("side-add")
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.start_add(window, cx)
+                                }))
                                 .mt(px(12.))
                                 .h(px(46.))
                                 .rounded(px(7.))
@@ -1298,7 +1310,7 @@ impl Rackline {
     }
 
     /// Second line on a sidebar blade: what this box is doing right now.
-    fn blade_sub(&self, i: usize) -> String {
+    pub fn blade_sub(&self, i: usize) -> String {
         let u = &self.fleet[i];
         let live = self.live.get(&i);
         if let Scan::Failed(why) = &u.scan {
@@ -1310,6 +1322,9 @@ impl Rackline {
             } else {
                 "no connection".into()
             };
+        }
+        if self.screen == Screen::Security {
+            return crate::security::risk_line(u);
         }
         if let Some(l) = live {
             if l.shell.as_ref().is_some_and(|s| s.ended.is_none()) {
@@ -1323,7 +1338,7 @@ impl Rackline {
     }
 
     /// One server in the sidebar: the design's RackUnit, a slim 1U blade.
-    fn blade(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub fn blade(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         if self.theme.mode != Mode::Dark {
             return self.blade_light(i, cx).into_any_element();
         }

@@ -8,8 +8,41 @@ pub enum Severity {
     Critical,
 }
 
+/// What a finding is about, so the app can offer the matching fix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    RootLogin,
+    PasswordAuth,
+    Firewall,
+    Fail2ban,
+    AutoUpdates,
+    PublicPort(u16),
+    Cert,
+    Backups,
+    SecurityUpdates,
+    FailedUnit(String),
+    Disk,
+    Memory,
+    RecentRootLogin,
+}
+
+impl Kind {
+    /// Fixed by the "Set the pins" hardening flow.
+    pub fn is_pin(&self) -> bool {
+        matches!(
+            self,
+            Kind::RootLogin
+                | Kind::PasswordAuth
+                | Kind::Firewall
+                | Kind::Fail2ban
+                | Kind::AutoUpdates
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
+    pub kind: Kind,
     pub severity: Severity,
     /// Short, upper-case text that fits on the faceplate LCD.
     pub lcd: String,
@@ -40,12 +73,14 @@ const EXPECTED_PUBLIC: &[u16] = &[22, 80, 443];
 
 fn push(
     v: &mut Vec<Finding>,
+    kind: Kind,
     severity: Severity,
     cost: u8,
     lcd: impl Into<String>,
     detail: impl Into<String>,
 ) {
     v.push(Finding {
+        kind,
         severity,
         cost,
         lcd: lcd.into(),
@@ -62,6 +97,7 @@ pub fn assess(f: &Facts) -> Assessment {
     if f.root_login == Some(true) {
         push(
             &mut v,
+            Kind::RootLogin,
             Critical,
             18,
             "ROOT LOGIN ON",
@@ -71,6 +107,7 @@ pub fn assess(f: &Facts) -> Assessment {
     if f.password_auth == Some(true) {
         push(
             &mut v,
+            Kind::PasswordAuth,
             Critical,
             16,
             "PASSWORDS ON",
@@ -80,6 +117,7 @@ pub fn assess(f: &Facts) -> Assessment {
     if f.firewall_active == Some(false) {
         push(
             &mut v,
+            Kind::Firewall,
             Warning,
             12,
             "NO FIREWALL",
@@ -89,15 +127,20 @@ pub fn assess(f: &Facts) -> Assessment {
     if f.fail2ban_active == Some(false) {
         push(
             &mut v,
+            Kind::Fail2ban,
             Info,
             6,
             "NO FAIL2BAN",
-            "Repeated failed logins are not banned.",
+            match f.failed_logins_24h {
+                Some(n) if n > 0 => format!("{n} failed SSH logins in 24h, and nothing bans them."),
+                _ => "Repeated failed logins are not banned.".to_string(),
+            },
         );
     }
     if f.auto_updates == Some(false) {
         push(
             &mut v,
+            Kind::AutoUpdates,
             Info,
             5,
             "NO AUTO UPDATES",
@@ -112,6 +155,7 @@ pub fn assess(f: &Facts) -> Assessment {
     {
         push(
             &mut v,
+            Kind::PublicPort(p.port),
             Critical,
             10,
             format!("PORT {} PUBLIC", p.port),
@@ -122,6 +166,7 @@ pub fn assess(f: &Facts) -> Assessment {
     match f.cert_days_left {
         Some(d) if d < 0 => push(
             &mut v,
+            Kind::Cert,
             Critical,
             10,
             format!("CERT EXPIRED {}D", -d),
@@ -129,6 +174,7 @@ pub fn assess(f: &Facts) -> Assessment {
         ),
         Some(d) if d < 14 => push(
             &mut v,
+            Kind::Cert,
             Warning,
             3,
             format!("CERT {d}D"),
@@ -140,6 +186,7 @@ pub fn assess(f: &Facts) -> Assessment {
     match f.backups {
         Backups::None => push(
             &mut v,
+            Kind::Backups,
             Critical,
             10,
             "NO DB BACKUPS",
@@ -147,6 +194,7 @@ pub fn assess(f: &Facts) -> Assessment {
         ),
         Backups::SameAccount => push(
             &mut v,
+            Kind::Backups,
             Warning,
             4,
             "BACKUP SAME ACCOUNT",
@@ -159,6 +207,7 @@ pub fn assess(f: &Facts) -> Assessment {
         let cost = if n >= 5 { 6 } else { 3 };
         push(
             &mut v,
+            Kind::SecurityUpdates,
             Warning,
             cost,
             format!("{n} SECURITY UPDATES"),
@@ -169,6 +218,7 @@ pub fn assess(f: &Facts) -> Assessment {
     for unit in &f.failed_units {
         push(
             &mut v,
+            Kind::FailedUnit(unit.clone()),
             Warning,
             4,
             format!("{} FAILED", unit.to_uppercase()),
@@ -179,6 +229,7 @@ pub fn assess(f: &Facts) -> Assessment {
     if let Some(d) = f.disk_used_pct.filter(|&d| d >= 85) {
         push(
             &mut v,
+            Kind::Disk,
             Warning,
             3,
             format!("DISK {d}%"),
@@ -188,6 +239,7 @@ pub fn assess(f: &Facts) -> Assessment {
     if let Some(m) = f.mem_used_pct.filter(|&m| m >= 90) {
         push(
             &mut v,
+            Kind::Memory,
             Warning,
             2,
             format!("RAM {m}%"),
@@ -199,6 +251,7 @@ pub fn assess(f: &Facts) -> Assessment {
         if l.user == "root" && l.hours_ago < 24 {
             push(
                 &mut v,
+                Kind::RecentRootLogin,
                 Warning,
                 2,
                 format!("ROOT LOGIN {}H AGO", l.hours_ago),
@@ -212,6 +265,50 @@ pub fn assess(f: &Facts) -> Assessment {
     let lost: u32 = v.iter().map(|f| f.cost as u32).sum();
     let score = 100u32.saturating_sub(lost) as u8;
     Assessment { score, findings: v }
+}
+
+/// How many checks could be run on these facts, and how many passed.
+/// A check whose fact is unknown is not counted either way.
+pub fn checks(f: &Facts) -> (usize, usize) {
+    let a = assess(f);
+    let has = |k: &dyn Fn(&Kind) -> bool| a.findings.iter().any(|x| k(&x.kind));
+    let mut total = 0;
+    let mut passed = 0;
+    let mut check = |known: bool, failed: bool| {
+        if known {
+            total += 1;
+            if !failed {
+                passed += 1;
+            }
+        }
+    };
+    check(f.root_login.is_some(), has(&|k| *k == Kind::RootLogin));
+    check(
+        f.password_auth.is_some(),
+        has(&|k| *k == Kind::PasswordAuth),
+    );
+    check(f.firewall_active.is_some(), has(&|k| *k == Kind::Firewall));
+    check(f.fail2ban_active.is_some(), has(&|k| *k == Kind::Fail2ban));
+    check(f.auto_updates.is_some(), has(&|k| *k == Kind::AutoUpdates));
+    let scanned = f.os.is_some() || !f.open_ports.is_empty();
+    check(scanned, has(&|k| matches!(k, Kind::PublicPort(_))));
+    check(f.cert_days_left.is_some(), has(&|k| *k == Kind::Cert));
+    check(
+        !matches!(f.backups, Backups::Unknown),
+        has(&|k| *k == Kind::Backups),
+    );
+    check(
+        f.security_updates.is_some(),
+        has(&|k| *k == Kind::SecurityUpdates),
+    );
+    check(scanned, has(&|k| matches!(k, Kind::FailedUnit(_))));
+    check(f.disk_used_pct.is_some(), has(&|k| *k == Kind::Disk));
+    check(f.mem_used_pct.is_some(), has(&|k| *k == Kind::Memory));
+    check(
+        f.last_login.is_some(),
+        has(&|k| *k == Kind::RecentRootLogin),
+    );
+    (passed, total)
 }
 
 #[cfg(test)]
@@ -307,6 +404,29 @@ mod tests {
             .findings
             .windows(2)
             .all(|w| w[0].severity >= w[1].severity));
+    }
+
+    #[test]
+    fn checks_count_only_known_facts() {
+        assert_eq!(checks(&Facts::default()), (0, 0));
+        let (passed, total) = checks(&hardened());
+        assert_eq!(passed, total);
+        assert!(total >= 6);
+        let mut f = hardened();
+        f.root_login = Some(true);
+        let (p2, t2) = checks(&f);
+        assert_eq!((p2 + 1, t2), (passed, total));
+    }
+
+    #[test]
+    fn findings_carry_their_kind() {
+        let f = Facts {
+            root_login: Some(true),
+            ..Default::default()
+        };
+        let a = assess(&f);
+        assert_eq!(a.findings[0].kind, Kind::RootLogin);
+        assert!(a.findings[0].kind.is_pin());
     }
 
     #[test]
