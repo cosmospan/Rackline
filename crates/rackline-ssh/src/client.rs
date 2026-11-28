@@ -20,7 +20,7 @@ pub enum HostKeyError {
         /// The presented key as `type base64`, so it can be pinned once verified.
         key: String,
     },
-    #[error("the host key for {host} CHANGED (now {fingerprint}). This can be an attack. Rackline will not connect.")]
+    #[error("The host key of {host} changed since you trusted it. Rackline will not connect until you compare the two.")]
     Changed {
         host: String,
         fingerprint: String,
@@ -36,8 +36,8 @@ pub enum HostKeyError {
 pub enum SshError {
     #[error(transparent)]
     HostKey(#[from] HostKeyError),
-    #[error("could not authenticate as {0}. Load your key into ssh-agent or set IdentityFile.")]
-    Auth(String),
+    #[error("{0}")]
+    Auth(AuthFailure),
     #[error("ssh: {0}")]
     Ssh(#[from] russh::Error),
     #[error("key: {0}")]
@@ -73,12 +73,7 @@ impl Strict {
             ours.next().unwrap_or_default(),
             ours.next().unwrap_or_default(),
         );
-        // OpenSSH writes port-22 hosts bare and other ports as `[host]:port`.
-        let name = if self.port == 22 {
-            self.host.clone()
-        } else {
-            format!("[{}]:{}", self.host, self.port)
-        };
+        let name = known_name(&self.host, self.port);
         let mut same_host_other_key: Option<String> = None;
         for k in &self.known {
             if !k.hosts.iter().any(|h| host_matches(h, &name)) {
@@ -138,6 +133,49 @@ impl client::Handler for Strict {
     }
 }
 
+/// How OpenSSH names a host in known_hosts: port 22 bare, others `[host]:port`.
+pub fn known_name(host: &str, port: u16) -> String {
+    if port == 22 {
+        host.to_string()
+    } else {
+        format!("[{host}]:{port}")
+    }
+}
+
+/// The known_hosts key type an algorithm proves, e.g. `rsa-sha2-512` → `ssh-rsa`.
+fn key_type(a: &keys::Algorithm) -> &'static str {
+    use keys::{Algorithm, EcdsaCurve};
+    match a {
+        Algorithm::Ed25519 => "ssh-ed25519",
+        Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP256,
+        } => "ecdsa-sha2-nistp256",
+        Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP384,
+        } => "ecdsa-sha2-nistp384",
+        Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP521,
+        } => "ecdsa-sha2-nistp521",
+        Algorithm::Rsa { .. } => "ssh-rsa",
+        _ => "",
+    }
+}
+
+/// Host key algorithms in russh's order, but with the types already in
+/// known_hosts for this host first. OpenSSH does the same, so a server with
+/// several keys proves itself with the one you trusted instead of being
+/// reported as unknown or changed.
+fn host_key_order(known: &[KnownHost], name: &str) -> Vec<keys::Algorithm> {
+    let types: Vec<&str> = known
+        .iter()
+        .filter(|k| !k.revoked && k.hosts.iter().any(|h| host_matches(h, name)))
+        .map(|k| k.key_type.as_str())
+        .collect();
+    let mut order = client::Config::default().preferred.key.to_vec();
+    order.sort_by_key(|a| !types.contains(&key_type(a)));
+    order
+}
+
 /// Does a known_hosts host entry name `name`? Handles hashed `|1|salt|hash`
 /// entries (the default on Debian and Ubuntu) as well as plain names.
 fn host_matches(entry: &str, name: &str) -> bool {
@@ -160,47 +198,193 @@ fn host_matches(entry: &str, name: &str) -> bool {
     mac.verify_slice(&hash).is_ok()
 }
 
-async fn authenticate(session: &mut Handle<Strict>, server: &Server) -> Result<(), SshError> {
-    // 1. ssh-agent (covers YubiKey / FIDO keys and 1Password-style agents).
-    #[cfg(unix)]
-    if let Ok(mut agent) = keys::agent::client::AgentClient::connect_env().await {
-        if let Ok(ids) = agent.request_identities().await {
-            for id in ids {
-                let keys::agent::AgentIdentity::PublicKey { key, .. } = id else {
-                    continue;
-                };
-                let hash = session.best_supported_rsa_hash().await?.flatten();
-                if let Ok(r) = session
-                    .authenticate_publickey_with(&server.user, key, hash, &mut agent)
-                    .await
-                {
-                    if r.success() {
-                        return Ok(());
-                    }
-                }
-            }
+/// What you typed when Rackline asked how to sign in. Lives only in memory
+/// for this connection attempt; nothing here is saved.
+#[derive(Clone, Default)]
+pub struct Creds {
+    /// A private key file to use instead of, or before, the defaults.
+    pub key: Option<String>,
+    pub passphrase: Option<zeroize::Zeroizing<String>>,
+    pub password: Option<zeroize::Zeroizing<String>>,
+}
+
+/// Why signing in failed, with what was tried, so the app can ask the
+/// right next question instead of showing a bare error.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthFailure {
+    pub user: String,
+    /// Plain lines: "ssh-agent: 2 keys, none accepted", "~/.ssh/id_rsa: not accepted".
+    pub tried: Vec<String>,
+    /// Key files that need a passphrase before they can be tried.
+    pub locked: Vec<String>,
+    /// The server accepts passwords for this user.
+    pub password_allowed: bool,
+    /// The passphrase or password you typed was wrong.
+    pub typed_wrong: Option<String>,
+}
+
+impl std::fmt::Display for AuthFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "could not sign in as {}", self.user)?;
+        if let Some(w) = &self.typed_wrong {
+            write!(f, ": {w}")?;
+        } else if !self.locked.is_empty() {
+            write!(f, ": {} needs its passphrase", self.locked.join(", "))?;
         }
+        Ok(())
     }
-    // 2. IdentityFile from ssh config (unencrypted keys only; encrypted ones go through the agent).
-    if let Some(path) = &server.identity_file {
-        let path = expand_home(path);
-        let key = keys::load_secret_key(path, None)?;
-        let hash = session.best_supported_rsa_hash().await?.flatten();
+}
+
+fn note_methods(r: &client::AuthResult, fail: &mut AuthFailure) {
+    if let client::AuthResult::Failure {
+        remaining_methods, ..
+    } = r
+    {
+        fail.password_allowed = remaining_methods
+            .iter()
+            .any(|m| matches!(m, russh::MethodKind::Password));
+    }
+}
+
+/// Try one private key file. `Ok(true)` signed in, `Ok(false)` refused.
+async fn try_key_file(
+    session: &mut Handle<Strict>,
+    server: &Server,
+    path: &str,
+    passphrase: Option<&str>,
+    fail: &mut AuthFailure,
+) -> Result<bool, SshError> {
+    let full = expand_home(path);
+    if !std::path::Path::new(&full).is_file() {
+        return Ok(false);
+    }
+    let key = match keys::load_secret_key(&full, passphrase) {
+        Ok(k) => k,
+        Err(keys::Error::KeyIsEncrypted) => {
+            fail.locked.push(path.to_string());
+            return Ok(false);
+        }
+        Err(_) if passphrase.is_some() => {
+            fail.typed_wrong = Some(format!("that passphrase does not unlock {path}"));
+            return Ok(false);
+        }
+        Err(e) => {
+            fail.tried.push(format!("{path}: unreadable ({e})"));
+            return Ok(false);
+        }
+    };
+    let hash = session.best_supported_rsa_hash().await?.flatten();
+    let r = session
+        .authenticate_publickey(
+            &server.user,
+            PrivateKeyWithHashAlg::new(Arc::new(key), hash),
+        )
+        .await?;
+    if r.success() {
+        return Ok(true);
+    }
+    note_methods(&r, fail);
+    fail.tried
+        .push(format!("{path}: not accepted by the server"));
+    Ok(false)
+}
+
+async fn authenticate(
+    session: &mut Handle<Strict>,
+    server: &Server,
+    creds: &Creds,
+) -> Result<(), SshError> {
+    let mut fail = AuthFailure {
+        user: server.user.clone(),
+        ..Default::default()
+    };
+    // 0. What you just typed, first.
+    if let Some(pw) = &creds.password {
         let r = session
-            .authenticate_publickey(
-                &server.user,
-                PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-            )
+            .authenticate_password(&server.user, pw.as_str())
             .await?;
         if r.success() {
             return Ok(());
         }
+        note_methods(&r, &mut fail);
+        fail.typed_wrong = Some("the server did not accept that password".into());
+        return Err(SshError::Auth(fail));
     }
-    Err(SshError::Auth(server.user.clone()))
+    if let Some(path) = &creds.key {
+        if try_key_file(
+            session,
+            server,
+            path,
+            creds.passphrase.as_deref().map(|s| s.as_str()),
+            &mut fail,
+        )
+        .await?
+        {
+            return Ok(());
+        }
+        if fail.typed_wrong.is_some() || fail.locked.contains(path) {
+            return Err(SshError::Auth(fail));
+        }
+    }
+    // 1. ssh-agent (covers YubiKey / FIDO keys and 1Password-style agents).
+    #[cfg(unix)]
+    {
+        let sock = std::env::var("SSH_AUTH_SOCK").unwrap_or_default();
+        match keys::agent::client::AgentClient::connect_env().await {
+            Ok(mut agent) if !sock.is_empty() => {
+                let ids = agent.request_identities().await.unwrap_or_default();
+                let n = ids.len();
+                for id in ids {
+                    let keys::agent::AgentIdentity::PublicKey { key, .. } = id else {
+                        continue;
+                    };
+                    let hash = session.best_supported_rsa_hash().await?.flatten();
+                    if let Ok(r) = session
+                        .authenticate_publickey_with(&server.user, key, hash, &mut agent)
+                        .await
+                    {
+                        if r.success() {
+                            return Ok(());
+                        }
+                        note_methods(&r, &mut fail);
+                    }
+                }
+                fail.tried.push(if n == 0 {
+                    "ssh-agent: running, but holds no keys (ssh-add adds one)".into()
+                } else {
+                    format!("ssh-agent: {n} key(s), none accepted")
+                });
+            }
+            _ => fail.tried.push("ssh-agent: not running".into()),
+        }
+    }
+    // 2. IdentityFile from ssh config, then the default files like OpenSSH.
+    //    Passphrase-protected ones are listed so the app can ask for it.
+    let files: Vec<String> = match &server.identity_file {
+        Some(p) => vec![p.clone()],
+        None => ["id_ed25519", "id_ecdsa", "id_rsa"]
+            .iter()
+            .map(|n| format!("~/.ssh/{n}"))
+            .collect(),
+    };
+    for path in files {
+        if creds.key.as_deref() == Some(path.as_str()) {
+            continue;
+        }
+        if try_key_file(session, server, &path, None, &mut fail).await? {
+            return Ok(());
+        }
+    }
+    if fail.tried.is_empty() && fail.locked.is_empty() {
+        fail.tried
+            .push("no keys found in ssh-agent or ~/.ssh".into());
+    }
+    Err(SshError::Auth(fail))
 }
 
 fn expand_home(p: &str) -> String {
-    match (p.strip_prefix("~/"), std::env::var("HOME")) {
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"));
+    match (p.strip_prefix("~/"), home) {
         (Some(rest), Ok(home)) => format!("{home}/{rest}"),
         _ => p.to_string(),
     }
@@ -229,11 +413,23 @@ pub struct Connection {
 
 /// Connect, verify the host key strictly against `known_hosts`, authenticate.
 pub async fn connect(server: &Server, known_hosts: Vec<KnownHost>) -> Result<Connection, SshError> {
+    connect_with(server, known_hosts, &Creds::default()).await
+}
+
+/// [`connect`], trying what you typed (a key, its passphrase, a password) first.
+pub async fn connect_with(
+    server: &Server,
+    known_hosts: Vec<KnownHost>,
+    creds: &Creds,
+) -> Result<Connection, SshError> {
+    let mut preferred = client::Config::default().preferred;
+    preferred.key = host_key_order(&known_hosts, &known_name(&server.host, server.port)).into();
     let config = Arc::new(client::Config {
         // Interactive sessions sit idle; keepalives detect a dead link instead.
         inactivity_timeout: None,
         keepalive_interval: Some(Duration::from_secs(15)),
         keepalive_max: 3,
+        preferred,
         ..Default::default()
     });
     let verdict = Arc::new(Mutex::new(None));
@@ -257,7 +453,7 @@ pub async fn connect(server: &Server, known_hosts: Vec<KnownHost>) -> Result<Con
             return Err(e.into());
         }
     };
-    authenticate(&mut handle, server).await?;
+    authenticate(&mut handle, server, creds).await?;
     Ok(Connection {
         handle,
         server: server.clone(),
@@ -476,5 +672,24 @@ mod tests {
         // The same key recorded for port 2222 must not vouch for port 22 or 2200.
         assert!(strict("10.0.0.5", &kh).check(&k).is_err());
         assert!(strict_port("10.0.0.5", 2200, &kh).check(&k).is_err());
+    }
+
+    #[test]
+    fn known_key_types_are_asked_for_first() {
+        // Trusted only as RSA: ask the server for its RSA key before ed25519,
+        // so it is checked against the key you have instead of called unknown.
+        let kh = "10.0.0.5 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC0\n\
+                  10.0.0.9 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTY=";
+        let known = parse_known_hosts(kh);
+        let order = host_key_order(&known, "10.0.0.5");
+        assert_eq!(key_type(&order[0]), "ssh-rsa");
+        assert_eq!(order.len(), client::Config::default().preferred.key.len());
+        // Another host's entries change nothing.
+        assert_eq!(
+            key_type(&host_key_order(&known, "10.0.0.7")[0]),
+            "ssh-ed25519"
+        );
+        let order = host_key_order(&known, "10.0.0.9");
+        assert_eq!(key_type(&order[0]), "ecdsa-sha2-nistp256");
     }
 }

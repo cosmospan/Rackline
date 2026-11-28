@@ -1902,9 +1902,8 @@ impl Rackline {
                             .text_size(px(12.))
                             .text_color(t.muted)
                             .text_center()
-                            .child(format!(
-                                "{why}. Rackline only connects when the server proves it is the same machine you trusted before."
-                            )),
+                            .whitespace_normal()
+                            .child(why),
                     ),
             );
         }
@@ -2410,9 +2409,32 @@ impl Rackline {
             )
     }
 
-    pub fn dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn dashboard(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let u = &self.fleet[self.selected];
+        // Not signed in: one focused panel that says why and how to fix it,
+        // instead of gauges and charts with nothing in them.
+        if !u.is_demo() && u.scan != Scan::Done {
+            if let Some(notice) = self.link_notice(window, cx) {
+                return div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(self.dash_header(cx))
+                    .child(
+                        div()
+                            .id("dash-connect")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .justify_center()
+                            .pt(px(30.))
+                            .child(div().w_full().max_w(px(760.)).child(notice)),
+                    );
+            }
+        }
         let st = self.live.get(&self.selected).and_then(|l| l.stats.clone());
         let scanned = !matches!(u.scan, Scan::Pending | Scan::Failed(_));
         let level = |v: Option<f32>| match v {

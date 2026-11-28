@@ -35,14 +35,21 @@ pub fn rt() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// Every known_hosts file OpenSSH reads by default: yours, and the system's.
 pub fn known_hosts() -> Vec<KnownHost> {
-    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
-        return vec![];
-    };
-    let path = std::path::Path::new(&home).join(".ssh/known_hosts");
-    std::fs::read_to_string(path)
-        .map(|t| rackline_import::parse_known_hosts(&t))
-        .unwrap_or_default()
+    let mut files = vec![];
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let ssh = std::path::Path::new(&home).join(".ssh");
+        files.push(ssh.join("known_hosts"));
+        files.push(ssh.join("known_hosts2"));
+    }
+    #[cfg(unix)]
+    files.push("/etc/ssh/ssh_known_hosts".into());
+    files
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .flat_map(|t| rackline_import::parse_known_hosts(&t))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +89,8 @@ pub struct Live {
     pub events: Vec<(String, String)>,
     /// Set when the connection was refused over the host key.
     pub host_key: Option<rackline_ssh::HostKeyError>,
+    /// Set when signing in failed: what was tried, so the app can ask.
+    pub auth: Option<rackline_ssh::AuthFailure>,
     /// Unique per connection attempt, so tasks of a replaced one stop.
     pub id: u64,
 }
@@ -102,15 +111,17 @@ impl Live {
             files: None,
             events: Vec::new(),
             host_key: None,
+            auth: None,
             id: 0,
         }
     }
 }
 
 impl Rackline {
-    /// `~/.ssh/known_hosts` plus the keys you pinned in the vault.
+    /// `~/.ssh/known_hosts` (read again now, so a fix you made in your own
+    /// terminal counts on the next try) plus the keys you pinned in the vault.
     pub fn trusted_keys(&self) -> Vec<KnownHost> {
-        let mut v = self.known.clone();
+        let mut v = known_hosts();
         for p in &self.data.pins {
             let mut it = p.key.split_whitespace();
             if let (Some(ty), Some(b64)) = (it.next(), it.next()) {
@@ -156,9 +167,10 @@ impl Rackline {
         let ep = self.epoch;
         let server = self.fleet[ix].server.clone();
         let known = self.trusted_keys();
+        let creds = self.creds.get(&ix).cloned().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let res = rt()
-                .spawn(async move { rackline_ssh::connect(&server, known).await })
+                .spawn(async move { rackline_ssh::connect_with(&server, known, &creds).await })
                 .await;
             let conn = match res {
                 Ok(Ok(c)) => Arc::new(c),
@@ -168,6 +180,10 @@ impl Rackline {
                         rackline_ssh::SshError::HostKey(h) => Some(h.clone()),
                         _ => None,
                     };
+                    let auth = match &e {
+                        rackline_ssh::SshError::Auth(a) => Some(a.clone()),
+                        _ => None,
+                    };
                     let _ = this.update(cx, |this, cx| {
                         if this.epoch != ep || this.live.get(&ix).map(|l| l.id) != Some(lid) {
                             return;
@@ -175,9 +191,14 @@ impl Rackline {
                         if let Some(l) = this.live.get_mut(&ix) {
                             l.link = Link::Failed(msg.clone());
                             l.host_key = hk;
+                            l.auth = auth.clone();
                         }
                         if let Some(u) = this.fleet.get_mut(ix) {
                             u.scan = Scan::Failed(msg);
+                        }
+                        // A typed password or passphrase that failed is dropped.
+                        if auth.as_ref().is_some_and(|a| a.typed_wrong.is_some()) {
+                            this.creds.remove(&ix);
                         }
                         cx.notify();
                     });
@@ -217,7 +238,28 @@ impl Rackline {
 
             // The read-only scan, then stats every few seconds.
             let c = conn.clone();
-            if let Ok(Ok(facts)) = rt().spawn(async move { c.probe().await }).await {
+            let probed = rt().spawn(async move { c.probe().await }).await;
+            if !matches!(probed, Ok(Ok(_))) {
+                let why = match &probed {
+                    Ok(Err(e)) => format!("signed in, but the read-only scan failed: {e}"),
+                    _ => "signed in, but the read-only scan stopped".into(),
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if this.epoch != ep || this.live.get(&ix).map(|l| l.id) != Some(lid) {
+                        return;
+                    }
+                    if let Some(l) = this.live.get_mut(&ix) {
+                        l.log(why.clone());
+                    }
+                    if let Some(u) = this.fleet.get_mut(ix) {
+                        if u.scan == Scan::Pending {
+                            u.scan = Scan::Failed(why);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+            if let Ok(Ok(facts)) = probed {
                 let _ = this.update(cx, |this, cx| {
                     if this.epoch != ep || this.live.get(&ix).map(|l| l.id) != Some(lid) {
                         return;

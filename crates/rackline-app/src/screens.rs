@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use rackline_ssh::stats::human_bytes;
 
+use crate::field::FieldId;
 use crate::live::Link;
 use crate::rack::led;
 use crate::term::{key_bytes, Palette};
@@ -153,11 +154,30 @@ impl Rackline {
             )
     }
 
-    /// Shown instead of a screen when there is no usable connection.
-    fn link_notice(&self) -> Option<AnyElement> {
+    /// Shown instead of a screen when there is no usable connection: the
+    /// host key comparison, the sign-in form, or a plain reason with a retry.
+    pub(crate) fn link_notice(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let t = self.theme;
-        let u = &self.fleet[self.selected];
-        let (ic, col, title, body): (&str, Hsla, String, String) = if u.is_demo() {
+        let ix = self.selected;
+        let u = &self.fleet[ix];
+        let live = self.live.get(&ix);
+        if let Some(hk) = live
+            .and_then(|l| l.host_key.clone())
+            .filter(|h| !matches!(h, rackline_ssh::HostKeyError::Revoked { .. }))
+        {
+            return Some(
+                self.host_key_card(ix, u.server.name.clone(), hk, cx)
+                    .into_any_element(),
+            );
+        }
+        if let Some(a) = live.and_then(|l| l.auth.clone()) {
+            return Some(self.sign_in_card(ix, &a, window, cx).into_any_element());
+        }
+        let (ic, col, title, body, retry): (&str, Hsla, String, String, bool) = if u.is_demo() {
             (
                 "server",
                 t.muted,
@@ -165,26 +185,23 @@ impl Rackline {
                 "Add your hosts to ~/.ssh/config and restart Rackline to connect for real. \
                  Rackline reads the file; it never changes it."
                     .into(),
+                false,
             )
         } else {
-            match self.live.get(&self.selected).map(|l| &l.link) {
+            match live.map(|l| &l.link) {
                 Some(Link::Up) => return None,
-                Some(Link::Failed(why)) => (
-                    "shield-alert",
-                    t.danger,
-                    "Connection refused".into(),
-                    format!(
-                        "{why}\n\nRackline only connects when the server proves it is the \
-                         same machine you trusted before."
-                    ),
-                ),
+                Some(Link::Failed(why)) => {
+                    let (title, body) = explain_failure(why, &u.server.host, u.server.port);
+                    ("plug-zap", t.danger, title, body, true)
+                }
                 _ => (
                     "loader",
                     t.warn,
-                    "Connecting…".into(),
+                    format!("Connecting to {}…", u.server.name),
                     "Checking the host key against your known_hosts, then signing in with \
-                     ssh-agent or your IdentityFile."
+                     ssh-agent or your key files."
                         .into(),
+                    false,
                 ),
             }
         };
@@ -210,6 +227,7 @@ impl Rackline {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .child(
                             div()
                                 .text_size(px(16.))
@@ -224,12 +242,310 @@ impl Rackline {
                                 .text_color(t.muted)
                                 .whitespace_normal()
                                 .child(body),
-                        ),
+                        )
+                        .when(retry, |d| {
+                            d.child(div().mt(px(12.)).flex().child(
+                                ghost_button(&t, "link-retry", "Try again").on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| this.reconnect(ix, cx),
+                                )),
+                            ))
+                        }),
                 )
                 .into_any_element(),
         )
     }
 
+    /// Signing in failed: say what was tried and ask, like `ssh` would, for a
+    /// key file and its passphrase or a password. Nothing typed here is saved.
+    fn sign_in_card(
+        &self,
+        ix: usize,
+        a: &rackline_ssh::AuthFailure,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let u = &self.fleet[ix];
+        let pw = self.auth_pw;
+        let key_hint = a
+            .locked
+            .first()
+            .cloned()
+            .or_else(|| u.server.identity_file.clone())
+            .unwrap_or_else(|| "~/.ssh/id_ed25519".into());
+        let labelled = |id: FieldId, label: String, cx: &mut Context<Self>| {
+            let on = self.focused(id, window);
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(div().text_size(px(11.)).text_color(t.muted).child(label))
+                .child(
+                    self.input(id, true, 12.5, window, cx)
+                        .h(px(34.))
+                        .px(px(11.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(if on {
+                            t.accent.opacity(0.7)
+                        } else {
+                            t.glass_line
+                        })
+                        .bg(t.panel)
+                        .flex()
+                        .items_center(),
+                )
+        };
+        let tab = |id: &'static str, on: bool, to_pw: bool| {
+            div()
+                .id(id)
+                .h(px(26.))
+                .px(px(11.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .text_size(px(12.))
+                .cursor_pointer()
+                .text_color(if on { t.ink } else { t.muted })
+                .when(on, |d| d.bg(t.accent_soft))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.auth_pw = to_pw;
+                    cx.notify();
+                }))
+        };
+        let (headline, why) = if let Some(w) = &a.typed_wrong {
+            (
+                "That didn't work".to_string(),
+                format!("{}. Try again.", capital(w)),
+            )
+        } else if !a.locked.is_empty() {
+            (
+                format!("Unlock your key to sign in to {}", u.server.name),
+                format!(
+                    "{} is protected with a passphrase, and ssh-agent doesn't hold it. Type \
+                     the passphrase once; Rackline keeps it in memory until the vault locks.",
+                    a.locked.join(", ")
+                ),
+            )
+        } else {
+            (
+                format!("Sign in to {}", u.server.name),
+                format!(
+                    "The server didn't accept any key Rackline could find for {}. Choose a key \
+                     file, check the user name, or use a password.",
+                    a.user
+                ),
+            )
+        };
+        let mac_tip =
+            cfg!(target_os = "macos") && a.tried.iter().any(|t| t.contains("holds no keys")) && !pw;
+        card(&t)
+            .p(px(22.))
+            .border_color(t.warn.opacity(0.4))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .size(px(38.))
+                            .flex_none()
+                            .rounded(px(11.))
+                            .bg(t.warn.opacity(0.12))
+                            .border_1()
+                            .border_color(t.warn.opacity(0.35))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("key-round", 18., t.warn)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.))
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.ink)
+                                    .child(headline),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(t.muted)
+                                    .whitespace_normal()
+                                    .child(why),
+                            )
+                            .children(a.tried.iter().map(|line| {
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(px(10.5))
+                                    .text_color(t.faint)
+                                    .whitespace_normal()
+                                    .child(format!("· {line}"))
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .p(px(3.))
+                    .gap(px(2.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(t.glass_line)
+                    .w_auto()
+                    .self_start()
+                    .child(tab("auth-key", !pw, false).child("Key file"))
+                    .child(tab("auth-pw", pw, true).child("Password")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(div().w(px(150.)).flex_none().flex().child(labelled(
+                        FieldId::AuthUser,
+                        format!("User (now {})", u.server.user),
+                        cx,
+                    )))
+                    .when(!pw, |d| {
+                        d.child(labelled(
+                            FieldId::AuthKey,
+                            format!("Key file (empty: {key_hint})"),
+                            cx,
+                        ))
+                        .child(labelled(
+                            FieldId::AuthPassphrase,
+                            "Passphrase".into(),
+                            cx,
+                        ))
+                    })
+                    .when(pw, |d| {
+                        d.child(labelled(FieldId::AuthPassword, "Password".into(), cx))
+                    }),
+            )
+            .when(pw && !a.password_allowed && a.typed_wrong.is_none(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(t.warn)
+                        .whitespace_normal()
+                        .child(
+                            "This server may not accept passwords (a hardened one shouldn't). \
+                             A key is safer.",
+                        ),
+                )
+            })
+            .when(mac_tip, |d| {
+                d.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(t.muted)
+                        .whitespace_normal()
+                        .child(format!(
+                            "Tip: to stop being asked, add the key to the macOS agent once in \
+                             Terminal: ssh-add --apple-use-keychain {key_hint}"
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(11.))
+                            .text_color(t.faint)
+                            .child("Kept in memory only, wiped when the vault locks."),
+                    )
+                    .child(ghost_button(&t, "auth-retry", "Try again").on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.reconnect(ix, cx)),
+                    ))
+                    .child(
+                        crate::server::glow_button("auth-go", "Sign in", "↵").on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| this.sign_in(ix, cx)),
+                        ),
+                    ),
+            )
+    }
+
+    /// Use what was typed on the sign-in card, then connect again.
+    pub fn sign_in(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix >= self.fleet.len() {
+            return;
+        }
+        let take = |this: &mut Self, id: FieldId| {
+            let f = this.fields.get_mut(&id).expect("field");
+            let v = zeroize::Zeroizing::new(f.as_str().trim().to_string());
+            f.clear();
+            v
+        };
+        let user = take(self, FieldId::AuthUser);
+        if !user.is_empty()
+            && user
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+            && self.fleet[ix].server.user != *user
+        {
+            self.fleet[ix].server.user = user.to_string();
+            self.save_vault();
+        }
+        let mut creds = rackline_ssh::Creds::default();
+        if self.auth_pw {
+            let pw = take(self, FieldId::AuthPassword);
+            if !pw.is_empty() {
+                creds.password = Some(pw);
+            }
+        } else {
+            let key = take(self, FieldId::AuthKey);
+            let pass = take(self, FieldId::AuthPassphrase);
+            let hint = self
+                .live
+                .get(&ix)
+                .and_then(|l| l.auth.as_ref())
+                .and_then(|a| a.locked.first().cloned())
+                .or_else(|| self.fleet[ix].server.identity_file.clone());
+            creds.key = if key.is_empty() {
+                hint
+            } else {
+                Some(key.to_string())
+            };
+            if !pass.is_empty() {
+                creds.passphrase = Some(pass);
+            }
+        }
+        // The same locked key opens the other servers that were waiting on it.
+        let shared: Vec<usize> = match &creds.key {
+            Some(k) if creds.passphrase.is_some() => (0..self.fleet.len())
+                .filter(|&i| i != ix)
+                .filter(|i| {
+                    self.live
+                        .get(i)
+                        .and_then(|l| l.auth.as_ref())
+                        .is_some_and(|a| a.locked.contains(k))
+                })
+                .collect(),
+            _ => vec![],
+        };
+        for i in shared {
+            self.creds.insert(i, creds.clone());
+            self.reconnect(i, cx);
+        }
+        self.creds.insert(ix, creds);
+        self.reconnect(ix, cx);
+        cx.notify();
+    }
     // ---------------------------------------------------------------- terminal
 
     /// Terminal grid size that fits the window.
@@ -270,7 +586,7 @@ impl Rackline {
             Palette::DAY
         };
         let ix = self.selected;
-        let notice = self.link_notice();
+        let notice = self.link_notice(window, cx);
         let sh = self.live.get(&ix).and_then(|l| l.shell.as_ref());
         let snap = sh.map(|s| s.model.snapshot(&pal));
         let hint = snap.as_ref().and_then(|s| {
@@ -506,11 +822,11 @@ impl Rackline {
 
     // ---------------------------------------------------------------- files
 
-    pub fn files_screen(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn files_screen(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let ix = self.selected;
         let fs = self.live.get(&ix).and_then(|l| l.files.as_ref());
-        let notice = self.link_notice();
+        let notice = self.link_notice(window, cx);
 
         let mut page = div()
             .flex_1()
@@ -773,6 +1089,283 @@ pub fn is_secret(name: &str) -> bool {
         || n == "credentials"
         || n == ".netrc"
         || n == ".pgpass"
+}
+
+/// Where one real server stands, for the empty states: a short status, its
+/// colour, and the button that fixes it.
+pub enum Standing {
+    Up,
+    Connecting,
+    SignIn(String),
+    HostKey,
+    Down(String),
+}
+
+impl Rackline {
+    pub fn standing(&self, ix: usize) -> Standing {
+        let Some(l) = self.live.get(&ix) else {
+            return Standing::Connecting;
+        };
+        if l.host_key.is_some() {
+            return Standing::HostKey;
+        }
+        if let Some(a) = &l.auth {
+            return Standing::SignIn(if a.locked.is_empty() {
+                format!("no key accepted for {}", a.user)
+            } else {
+                "key needs its passphrase".into()
+            });
+        }
+        match &l.link {
+            Link::Up => Standing::Up,
+            Link::Connecting => Standing::Connecting,
+            Link::Failed(w) => Standing::Down(
+                explain_failure(w, &self.fleet[ix].server.host, self.fleet[ix].server.port).0,
+            ),
+        }
+    }
+
+    /// True when at least one real server is signed in.
+    pub fn any_up(&self) -> bool {
+        (0..self.fleet.len())
+            .any(|i| !self.fleet[i].is_demo() && matches!(self.standing(i), Standing::Up))
+    }
+
+    /// The shared empty state for screens that read from servers: what is
+    /// missing, every server's status, and the button that fixes each one.
+    pub fn offline_state(
+        &self,
+        icon_name: &'static str,
+        title: &'static str,
+        body: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = self.theme;
+        let reals: Vec<usize> = (0..self.fleet.len())
+            .filter(|&i| !self.fleet[i].is_demo())
+            .collect();
+        let connecting = reals
+            .iter()
+            .any(|&i| matches!(self.standing(i), Standing::Connecting));
+        let rows = reals.iter().map(|&i| {
+            let u = &self.fleet[i];
+            let (col, status, action): (Hsla, String, Option<&'static str>) = match self.standing(i)
+            {
+                Standing::Up => (t.ok, "connected".into(), None),
+                Standing::Connecting => (t.warn, "connecting…".into(), None),
+                Standing::SignIn(w) => (t.warn, w, Some("Sign in")),
+                Standing::HostKey => (t.danger, "host key changed".into(), Some("Compare keys")),
+                Standing::Down(w) => (t.danger, w, Some("Retry")),
+            };
+            div()
+                .id(SharedString::from(format!("standing-{i}")))
+                .h(px(44.))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .border_t_1()
+                .border_color(t.glass_line)
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(col))
+                .child(
+                    div()
+                        .w(px(170.))
+                        .flex_none()
+                        .truncate()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.ink)
+                        .child(u.server.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(MONO)
+                        .text_size(px(11.))
+                        .text_color(col)
+                        .child(status),
+                )
+                .children(action.map(|a| {
+                    ghost_button(&t, "fix", a).on_click(cx.listener(
+                        move |this, _: &ClickEvent, w, cx| {
+                            if a == "Retry" {
+                                this.reconnect(i, cx);
+                            } else {
+                                this.selected = i;
+                                this.go(Screen::Dashboard, w, cx);
+                            }
+                            cx.notify();
+                        },
+                    ))
+                }))
+        });
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(70.))
+            .px(px(30.))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(620.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.))
+                    .child(
+                        div()
+                            .size(px(48.))
+                            .rounded(px(13.))
+                            .bg(t.accent_soft)
+                            .border_1()
+                            .border_color(t.accent.opacity(0.35))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(icon_name, 22., t.accent)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(26.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.ink)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(t.muted)
+                                    .whitespace_normal()
+                                    .child(if connecting {
+                                        "Connecting to your servers now. This fills in as soon as one signs in."
+                                    } else {
+                                        body
+                                    }),
+                            ),
+                    )
+                    .child(
+                        card(&t)
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(px(38.))
+                                    .px(px(14.))
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .text_size(px(10.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.muted)
+                                            .child("YOUR SERVERS"),
+                                    )
+                                    .child(ghost_button(&t, "retry-all", "Retry all").on_click(
+                                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            for i in 0..this.fleet.len() {
+                                                if !this.fleet[i].is_demo()
+                                                    && !matches!(this.standing(i), Standing::Up)
+                                                {
+                                                    this.reconnect(i, cx);
+                                                }
+                                            }
+                                            cx.notify();
+                                        }),
+                                    )),
+                            )
+                            .children(rows)
+                            .when(reals.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .px(px(14.))
+                                        .py(px(14.))
+                                        .border_t_1()
+                                        .border_color(t.glass_line)
+                                        .text_size(px(12.5))
+                                        .text_color(t.muted)
+                                        .child("No servers yet. Add one with + in the rack."),
+                                )
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// A quiet outlined button.
+pub fn ghost_button(t: &Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(30.))
+        .px(px(12.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(t.glass_line)
+        .flex()
+        .items_center()
+        .text_size(px(12.))
+        .text_color(t.ink)
+        .cursor_pointer()
+        .child(label)
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// Turn a connection error into a title and a plain next step.
+pub fn explain_failure(why: &str, host: &str, port: u16) -> (String, String) {
+    let w = why.to_lowercase();
+    if w.contains("timed out") {
+        (
+            format!("{host} didn't answer"),
+            format!(
+                "Nothing answered on port {port} within 15 seconds. Check the server is \
+                 running, the address and port are right, and no firewall blocks you."
+            ),
+        )
+    } else if w.contains("connection refused") {
+        (
+            format!("Nothing is listening on port {port}"),
+            format!(
+                "{host} answered, but no SSH server is listening on port {port}. If SSH \
+                 runs on another port, set Port in ~/.ssh/config."
+            ),
+        )
+    } else if w.contains("failed to lookup")
+        || w.contains("nodename")
+        || w.contains("name or service")
+    {
+        (
+            format!("Can't find {host}"),
+            "That name doesn't resolve. Check the HostName in ~/.ssh/config.".into(),
+        )
+    } else if w.contains("revoked") {
+        (
+            "This server's key is revoked".into(),
+            "known_hosts marks the key it presents as revoked, so Rackline will not \
+             connect. Remove the @revoked line only if you're sure."
+                .into(),
+        )
+    } else if w.contains("scan") {
+        ("Connected, but the scan failed".into(), capital(why))
+    } else {
+        ("Rackline could not connect".into(), capital(why))
+    }
 }
 
 #[cfg(test)]

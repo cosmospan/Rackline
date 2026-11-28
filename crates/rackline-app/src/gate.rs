@@ -179,6 +179,8 @@ impl Rackline {
             t.abort();
         }
         self.revoked.clear();
+        self.creds.clear();
+        self.hk_confirm = None;
         self.selected = 0;
         self.screen = Screen::Rack;
         self.locked_at = Some(now_hm());
@@ -364,6 +366,20 @@ impl Rackline {
                 self.fields[&FieldId::TunnelRemote].focus.focus(window, cx)
             }
             (FieldId::TunnelRemote, FieldEvent::Submit) => self.open_tunnel(cx),
+            (FieldId::AuthUser, FieldEvent::Submit) => {
+                let next = if self.auth_pw {
+                    FieldId::AuthPassword
+                } else {
+                    FieldId::AuthKey
+                };
+                self.fields[&next].focus.focus(window, cx)
+            }
+            (FieldId::AuthKey, FieldEvent::Submit) => self.fields[&FieldId::AuthPassphrase]
+                .focus
+                .focus(window, cx),
+            (FieldId::AuthPassphrase | FieldId::AuthPassword, FieldEvent::Submit) => {
+                self.sign_in(self.selected, cx)
+            }
             (
                 FieldId::AgentEndpoint | FieldId::AgentModel | FieldId::AgentKey,
                 FieldEvent::Submit,

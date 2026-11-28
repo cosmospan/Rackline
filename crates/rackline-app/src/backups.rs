@@ -787,6 +787,19 @@ impl Rackline {
     // ------------------------------------------------------------- screen
 
     pub fn backups_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let real = self.fleet.iter().any(|u| !u.is_demo());
+        if real && !self.any_up() {
+            self.backups.clear();
+            self.backups_at = None;
+            return self.offline_state(
+                "database",
+                "Connect a server to audit its backups",
+                "The audit reads databases, volumes and backup jobs over a read-only SSH \
+                 session. None of your servers is signed in yet. Fix the ones below and the \
+                 audit runs by itself.",
+                cx,
+            );
+        }
         if self.backups_at.is_none() {
             self.scan_backups(cx);
         }
@@ -1227,7 +1240,10 @@ impl Rackline {
                                 } else if unread.is_empty() {
                                     "No databases or data folders found.".to_string()
                                 } else {
-                                    format!("Could not read: {}", unread.join(", "))
+                                    format!(
+                                        "Nothing read yet. {} not signed in; open them from the rack to sign in, then Rescan.",
+                                        unread.join(", ")
+                                    )
                                 }),
                         )
                     }),
@@ -1543,16 +1559,18 @@ impl Rackline {
                             t.danger,
                         ))
                     })
-                    .child(line(
-                        "activity",
-                        t.muted,
-                        format!(
-                            "Rebuild {prov_servers} server{}",
-                            if prov_servers == 1 { "" } else { "s" }
-                        ),
-                        format!("~{} h by hand", prov_servers * 2),
-                        t.muted,
-                    )),
+                    .when(!mine.is_empty(), |d| {
+                        d.child(line(
+                            "activity",
+                            t.muted,
+                            format!(
+                                "Rebuild {prov_servers} server{}",
+                                if prov_servers == 1 { "" } else { "s" }
+                            ),
+                            format!("~{} h by hand", prov_servers * 2),
+                            t.muted,
+                        ))
+                    }),
             )
             .child(
                 div()
@@ -1565,8 +1583,18 @@ impl Rackline {
                             .text_size(px(34.))
                             .line_height(px(36.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if lost.is_empty() { t.ok } else { t.danger })
-                            .child(format!("{} of {}", lost.len(), mine.len())),
+                            .text_color(if mine.is_empty() {
+                                t.faint
+                            } else if lost.is_empty() {
+                                t.ok
+                            } else {
+                                t.danger
+                            })
+                            .child(if mine.is_empty() {
+                                "--".to_string()
+                            } else {
+                                format!("{} of {}", lost.len(), mine.len())
+                            }),
                     )
                     .child(
                         div()
@@ -1575,7 +1603,9 @@ impl Rackline {
                             .text_size(px(12.))
                             .line_height(px(16.))
                             .text_color(t.muted)
-                            .child(if prov == "hosting" {
+                            .child(if mine.is_empty() {
+                                "nothing audited yet, so nothing to count.".to_string()
+                            } else if prov == "hosting" {
                                 "datasets would be gone for good.".to_string()
                             } else {
                                 format!("{prov} datasets would be gone for good.")

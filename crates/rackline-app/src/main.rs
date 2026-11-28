@@ -57,7 +57,6 @@ pub struct Rackline {
     selected: usize,
     screen: Screen,
     live: HashMap<usize, live::Live>,
-    known: Vec<rackline_import::KnownHost>,
     term_focus: FocusHandle,
     /// Holds focus when nothing else does, so app shortcuts still reach us.
     root_focus: FocusHandle,
@@ -94,6 +93,12 @@ pub struct Rackline {
     pin_for: Option<usize>,
     /// Host key alerts you chose to keep blocked, for this session.
     hk_dismissed: std::collections::HashSet<usize>,
+    /// Server whose "Trust new key" was clicked once and waits for the second click.
+    hk_confirm: Option<usize>,
+    /// What you typed to sign in, per server, kept in memory until the vault locks.
+    creds: HashMap<usize, rackline_ssh::Creds>,
+    /// The sign-in card shows the password form instead of the key form.
+    auth_pw: bool,
     /// Who can log in, per server, and the key picked on the Keys screen.
     keys: HashMap<usize, keys::KeyScan>,
     key_sel: Option<String>,
@@ -190,6 +195,10 @@ impl Rackline {
             (F::AddName, "new-server", false),
             (F::TunnelLocal, "5432", false),
             (F::TunnelRemote, "localhost:5432", false),
+            (F::AuthUser, "unchanged", false),
+            (F::AuthKey, "~/.ssh/id_ed25519", false),
+            (F::AuthPassphrase, "Passphrase, if the key has one", true),
+            (F::AuthPassword, "Password for this server", true),
         ] {
             fields.insert(id, Field::new(cx, ph, masked));
         }
@@ -199,7 +208,6 @@ impl Rackline {
             selected: 0,
             screen: Screen::Rack,
             live: HashMap::new(),
-            known: live::known_hosts(),
             term_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
             term_size: (100, 30),
@@ -224,6 +232,9 @@ impl Rackline {
             pin_sel: Default::default(),
             pin_for: None,
             hk_dismissed: Default::default(),
+            hk_confirm: None,
+            creds: HashMap::new(),
+            auth_pw: false,
             keys: HashMap::new(),
             key_sel: None,
             revoked: vec![],
@@ -311,6 +322,8 @@ impl Rackline {
             .h(px(44.))
             .flex_none()
             .px(px(16.))
+            // Room for the macOS close, minimise and zoom buttons.
+            .when(cfg!(target_os = "macos"), |d| d.pl(px(84.)))
             .flex()
             .items_center()
             .gap(px(14.))
@@ -431,6 +444,7 @@ impl Rackline {
 
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        let dark = t.mode == theme::Mode::Dark;
         div()
             .w(px(64.))
             .flex_none()
@@ -471,7 +485,29 @@ impl Rackline {
                     .cursor_pointer()
                     .border_1()
                     .border_color(hsla(0., 0., 0., 0.))
-                    .when(on, |d| {
+                    .when(on && !dark, |d| {
+                        // Daylight: a solid tinted tile, no glow to smear on a light rail.
+                        d.bg(t.accent_soft)
+                            .border_color(t.accent.opacity(0.45))
+                            .shadow(vec![BoxShadow {
+                                color: rack::c(0xFF8A3D).opacity(0.18),
+                                offset: point(px(0.), px(1.)),
+                                blur_radius: px(4.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(-12.))
+                                    .top(px(10.))
+                                    .bottom(px(10.))
+                                    .w(px(3.))
+                                    .rounded_r(px(3.))
+                                    .bg(t.accent),
+                            )
+                    })
+                    .when(on && dark, |d| {
                         d.bg(linear_gradient(
                             0.,
                             linear_color_stop(rack::c(0xFF963C).opacity(0.30), 0.),
@@ -516,11 +552,21 @@ impl Rackline {
                                 }]),
                         )
                     })
-                    .hover(|d| d.bg(hsla(0., 0., 1., 0.04)))
+                    .hover(move |d| {
+                        d.bg(if dark {
+                            hsla(0., 0., 1., 0.04)
+                        } else {
+                            hsla(0., 0., 0., 0.04)
+                        })
+                    })
                     .child(icon(
                         name,
                         18.,
-                        if on { rack::c(0xFFD27A) } else { t.muted },
+                        match (on, dark) {
+                            (true, true) => rack::c(0xFFD27A),
+                            (true, false) => t.accent,
+                            _ => t.muted,
+                        },
                     ))
                     .when(alert, |d| {
                         d.child(
@@ -1087,18 +1133,23 @@ impl Rackline {
             .iter()
             .filter(|u| u.facts.backups == Backups::None)
             .count();
+        let light = t.mode == Mode::Light;
         let card = |border: Hsla| {
             div()
                 .rounded(px(14.))
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(hsla(0., 0., 1., 0.045), 0.),
-                    linear_color_stop(hsla(0., 0., 1., 0.012), 1.),
-                ))
+                .when(!light, |d| {
+                    d.bg(linear_gradient(
+                        180.,
+                        linear_color_stop(hsla(0., 0., 1., 0.045), 0.),
+                        linear_color_stop(hsla(0., 0., 1., 0.012), 1.),
+                    ))
+                })
+                // Daylight: a solid card, or the shadow shows through the glass.
+                .when(light, |d| d.bg(t.panel))
                 .border_1()
                 .border_color(border)
                 .shadow(vec![BoxShadow {
-                    color: hsla(0., 0., 0., 0.9),
+                    color: hsla(0., 0., 0., if light { 0.12 } else { 0.9 }),
                     offset: point(px(0.), px(24.)),
                     blur_radius: px(48.),
                     spread_radius: px(-24.),
@@ -1330,6 +1381,7 @@ impl Render for Rackline {
             self.system_mode = sys;
             self.apply_settings();
         }
+        rack::set_daylight(self.theme.mode == Mode::Light);
         let body = match self.phase {
             gate::Phase::Locked => self.lock_screen(window, cx),
             gate::Phase::Welcome => self.welcome_screen(window, cx),
@@ -1394,12 +1446,25 @@ impl Rackline {
                         .gap(px(20.))
                         .items_start()
                         .child(self.cabinet(cx))
-                        .child(self.inspector(cx)),
+                        .child(
+                            // The pulled-out server's card slides in beside the rack.
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .child(self.inspector(cx))
+                                .with_animation(
+                                    SharedString::from(format!("insp-{}", self.selected)),
+                                    Animation::new(std::time::Duration::from_millis(260))
+                                        .with_easing(ease_out_quint()),
+                                    |d, k| d.opacity(k).ml(px((1. - k) * 18.)),
+                                ),
+                        ),
                 )
                 .into_any_element(),
-            Screen::Dashboard => self.dashboard(cx).into_any_element(),
+            Screen::Dashboard => self.dashboard(window, cx).into_any_element(),
             Screen::Terminal => self.terminal(window, cx).into_any_element(),
-            Screen::Files => self.files_screen(cx).into_any_element(),
+            Screen::Files => self.files_screen(window, cx).into_any_element(),
             Screen::Pins => self.pins_screen(window, cx),
             Screen::Security => self.security_screen(window, cx),
             Screen::Keys => self.keys_screen(cx),
@@ -1467,7 +1532,30 @@ impl Rackline {
                             .pb(px(pad_b))
                             .flex()
                             .flex_col()
-                            .child(page),
+                            .child(
+                                // A short fade and rise each time the screen
+                                // (or the server on it) changes.
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(page)
+                                    .with_animation(
+                                        SharedString::from(format!(
+                                            "page-{:?}-{}",
+                                            self.screen,
+                                            if self.screen == Screen::Rack {
+                                                0
+                                            } else {
+                                                self.selected
+                                            }
+                                        )),
+                                        Animation::new(std::time::Duration::from_millis(220))
+                                            .with_easing(ease_out_quint()),
+                                        |d, k| d.opacity(0.35 + 0.65 * k).mt(px((1. - k) * 8.)),
+                                    ),
+                            ),
                     ),
             )
             .children(self.status_bar(cx))
@@ -1570,7 +1658,7 @@ fn main() {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Rackline".into()),
                     appears_transparent: true,
-                    traffic_light_position: Some(point(px(14.), px(14.))),
+                    traffic_light_position: Some(point(px(16.), px(16.))),
                 }),
                 ..Default::default()
             };

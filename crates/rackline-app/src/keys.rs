@@ -824,7 +824,8 @@ impl Rackline {
                         )
                     }),
             )
-            .child(
+            .when(!groups.is_empty(), |d| {
+                d.child(
                 glass(&t)
                     .mt(px(10.))
                     .p(px(14.))
@@ -885,7 +886,8 @@ impl Rackline {
                             .child(div().flex_1().child(format!("{strong} modern")))
                             .when(weak > 0, |d| d.child(format!("{weak} rsa · rotate"))),
                     ),
-            )
+                )
+            })
             .child(
                 glass(&t)
                     .mt(px(10.))
@@ -903,7 +905,16 @@ impl Rackline {
                                 .font_family(MONO)
                                 .text_size(px(10.))
                                 .text_color(t.warn)
-                                .child(format!("Not read: {}", unread.join(", "))),
+                                .child(if unread.len() > 2 {
+                                    format!(
+                                        "Not read yet: {}, {} and {} more",
+                                        unread[0],
+                                        unread[1],
+                                        unread.len() - 2
+                                    )
+                                } else {
+                                    format!("Not read yet: {}", unread.join(", "))
+                                }),
                         )
                     }),
             )
@@ -913,6 +924,18 @@ impl Rackline {
     // ------------------------------------------------------------- screen
 
     pub fn keys_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let real = self.fleet.iter().any(|u| !u.is_demo());
+        if real && !self.any_up() {
+            // Read again once something signs in, instead of keeping "not connected".
+            self.keys.clear();
+            return self.offline_state(
+                "key-round",
+                "Connect a server to see its keys",
+                "Rackline reads each server's authorized_keys over SSH to show who can get in. \
+                 None of your servers is signed in yet. Fix the ones below and this fills in.",
+                cx,
+            );
+        }
         if self.keys.is_empty() {
             self.scan_keys(cx);
         }

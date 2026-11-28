@@ -9,8 +9,8 @@
 //! the internet) and a USB port; an open slot, blanking panels, and a power
 //! strip with the fleet totals along the bottom.
 //!
-//! Hardware is drawn in the same dark steel in both themes, like a real rack
-//! in a bright room.
+//! Hardware is dark steel at night and brushed light aluminium in Daylight:
+//! [`hw`] maps the steel greys, while LCDs and LEDs stay as they are.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -65,6 +65,38 @@ pub(crate) fn c(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
+static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Draw the hardware for Daylight (`true`) or Night shift. Set once per frame.
+pub fn set_daylight(on: bool) {
+    LIGHT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn daylight() -> bool {
+    LIGHT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A hardware colour. In Daylight the steel greys turn into light aluminium
+/// and the light engravings turn dark; coloured parts (LCD glass, LEDs, ports)
+/// keep their colour, like real hardware in a bright room.
+pub(crate) fn hw(hex: u32) -> Hsla {
+    let mut h: Hsla = rgb(hex).into();
+    if daylight() && h.s < 0.3 {
+        h.l = if h.l < 0.5 {
+            0.95 - h.l * 0.7
+        } else {
+            0.16 + (1. - h.l) * 0.5
+        };
+        h.s *= 0.5;
+    }
+    h
+}
+
+/// A black shadow, softer in Daylight so recesses don't look dirty.
+pub(crate) fn shade(a: f32) -> Hsla {
+    hsla(0., 0., 0., if daylight() { a * 0.3 } else { a })
+}
+
 pub(crate) fn glow(color: Hsla, blur: f32) -> BoxShadow {
     BoxShadow {
         color,
@@ -89,14 +121,14 @@ pub(crate) fn shadow(color: Hsla, y: f32, blur: f32, spread: f32, inset: bool) -
 fn bevel(top: f32) -> Vec<BoxShadow> {
     vec![
         shadow(hsla(0., 0., 1., top), 1., 0., 0., true),
-        shadow(hsla(0., 0., 0., 0.7), -1., 0., 0., true),
+        shadow(shade(0.7), -1., 0., 0., true),
     ]
 }
 
 /// A recessed part: dark inner shadow and a faint lip below.
 pub(crate) fn recess() -> Vec<BoxShadow> {
     vec![
-        shadow(hsla(0., 0., 0., 1.), 1., 2., 0., true),
+        shadow(shade(1.), 1., 2., 0., true),
         shadow(hsla(0., 0., 1., 0.05), 1., 0., 0., false),
     ]
 }
@@ -191,8 +223,8 @@ fn thumbscrew() -> Div {
                 let r = 6.5;
                 let cx = b.origin.x + px(r);
                 let cy = b.origin.y + px(r);
-                w.paint_quad(fill(b, c(0x0B0C0D)).corner_radii(px(r)));
-                w.paint_quad(fill(rect(&b, 0.5, 0.5, 12., 12.), c(0x2C3134)).corner_radii(px(6.)));
+                w.paint_quad(fill(b, hw(0x0B0C0D)).corner_radii(px(r)));
+                w.paint_quad(fill(rect(&b, 0.5, 0.5, 12., 12.), hw(0x2C3134)).corner_radii(px(6.)));
                 // Knurling: 20 light teeth around the rim.
                 for i in 0..20 {
                     let a0 = (i as f32) * std::f32::consts::TAU / 20.;
@@ -203,7 +235,7 @@ fn thumbscrew() -> Div {
                     pb.line_to(point(cx + px(6. * a1.cos()), cy + px(6. * a1.sin())));
                     pb.close();
                     if let Ok(p) = pb.build() {
-                        w.paint_path(p, c(0x7A8387));
+                        w.paint_path(p, hw(0x7A8387));
                     }
                 }
                 // Domed head.
@@ -212,8 +244,8 @@ fn thumbscrew() -> Div {
                         rect(&b, 2.5, 2.5, 8., 8.),
                         linear_gradient(
                             160.,
-                            linear_color_stop(c(0xD0D6D8), 0.),
-                            linear_color_stop(c(0x3E4549), 1.),
+                            linear_color_stop(hw(0xD0D6D8), 0.),
+                            linear_color_stop(hw(0x3E4549), 1.),
                         ),
                     )
                     .corner_radii(px(4.)),
@@ -233,7 +265,7 @@ fn thumbscrew() -> Div {
                         true,
                     );
                     if let Ok(p) = pb.build() {
-                        w.paint_path(p, c(0x101213));
+                        w.paint_path(p, hw(0x101213));
                     }
                 }
             },
@@ -254,14 +286,14 @@ fn ear(left: bool) -> Div {
         .justify_center()
         .bg(linear_gradient(
             if left { 90. } else { 270. },
-            linear_color_stop(c(0x33393D), 0.),
-            linear_color_stop(c(0x1C2023), 1.),
+            linear_color_stop(hw(0x33393D), 0.),
+            linear_color_stop(hw(0x1C2023), 1.),
         ))
         .child(thumbscrew());
     if left {
-        d.rounded_l(px(3.)).border_r_1().border_color(c(0x050606))
+        d.rounded_l(px(3.)).border_r_1().border_color(hw(0x050606))
     } else {
-        d.rounded_r(px(3.)).border_l_1().border_color(c(0x050606))
+        d.rounded_r(px(3.)).border_l_1().border_color(hw(0x050606))
     }
 }
 
@@ -275,11 +307,11 @@ fn handle(tall: bool) -> Div {
             .rounded(px(2.))
             .bg(linear_gradient(
                 180.,
-                linear_color_stop(c(0x3B4146), 0.),
-                linear_color_stop(c(0x1D2023), 1.),
+                linear_color_stop(hw(0x3B4146), 0.),
+                linear_color_stop(hw(0x1D2023), 1.),
             ))
             .border_1()
-            .border_color(c(0x08090A))
+            .border_color(hw(0x08090A))
     };
     div()
         .relative()
@@ -289,14 +321,14 @@ fn handle(tall: bool) -> Div {
         .rounded(px(4.))
         .bg(linear_gradient(
             90.,
-            linear_color_stop(c(0x4A5156), 0.),
-            linear_color_stop(c(0x1B1E21), 1.),
+            linear_color_stop(hw(0x4A5156), 0.),
+            linear_color_stop(hw(0x1B1E21), 1.),
         ))
         .border_1()
-        .border_color(c(0x08090A))
+        .border_color(hw(0x08090A))
         .shadow(vec![
             shadow(hsla(0., 0., 1., 0.25), 1., 0., 0., true),
-            shadow(hsla(0., 0., 0., 1.), 2., 3., 0., false),
+            shadow(shade(1.), 2., 3., 0., false),
         ])
         .child(cap().top(px(-3.)))
         .child(cap().bottom(px(-3.)))
@@ -318,8 +350,8 @@ fn controls(health: Hsla, locate: bool) -> Div {
                 .rounded_full()
                 .bg(linear_gradient(
                     160.,
-                    linear_color_stop(c(0x2B3134), 0.),
-                    linear_color_stop(c(0x0D0F10), 0.7),
+                    linear_color_stop(hw(0x2B3134), 0.),
+                    linear_color_stop(hw(0x0D0F10), 0.7),
                 ))
                 .border(px(1.5))
                 .border_color(health)
@@ -332,19 +364,19 @@ fn controls(health: Hsla, locate: bool) -> Div {
                         .w(px(1.4))
                         .h(px(4.))
                         .rounded(px(1.))
-                        .bg(c(0x7E888C)),
+                        .bg(hw(0x7E888C)),
                 ),
         )
         .child(div().size(px(8.)).rounded(px(2.)).map(|d| {
             if locate {
-                d.bg(c(BLUE))
+                d.bg(hw(BLUE))
                     .border_1()
                     .border_color(hsla(0., 0., 1., 0.5))
-                    .shadow(vec![glow(c(BLUE), 8.)])
+                    .shadow(vec![glow(hw(BLUE), 8.)])
             } else {
-                d.bg(c(0x11181D))
+                d.bg(hw(0x11181D))
                     .border_1()
-                    .border_color(c(BLUE).opacity(0.25))
+                    .border_color(hw(BLUE).opacity(0.25))
             }
         }))
 }
@@ -365,8 +397,8 @@ fn plate(u: &Unit) -> Div {
         .rounded(px(3.))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(c(0x0C0E0F), 0.),
-            linear_color_stop(c(0x121517), 1.),
+            linear_color_stop(hw(0x0C0E0F), 0.),
+            linear_color_stop(hw(0x121517), 1.),
         ))
         .shadow(recess())
         .when(two, |d| d.self_start().mt(px(12.)))
@@ -376,7 +408,7 @@ fn plate(u: &Unit) -> Div {
                 .line_height(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 // Engraved plate: light text on dark steel in both themes.
-                .text_color(c(0xE7ECEC))
+                .text_color(hw(0xE7ECEC))
                 .truncate()
                 .child(u.server.name.clone()),
         )
@@ -385,7 +417,7 @@ fn plate(u: &Unit) -> Div {
                 .font_family(MONO)
                 .text_size(px(8.))
                 .line_height(px(11.))
-                .text_color(c(0x6B767B))
+                .text_color(hw(0x6B767B))
                 .truncate()
                 .child(provider),
         )
@@ -399,7 +431,7 @@ fn plate(u: &Unit) -> Div {
                     .border_color(hsla(0., 0., 1., 0.08))
                     .font_family(MONO)
                     .text_size(px(7.5))
-                    .text_color(c(0x5C676C))
+                    .text_color(hw(0x5C676C))
                     .child(u.model.clone().unwrap_or_default().to_uppercase()),
             )
         })
@@ -412,18 +444,18 @@ fn sled(leds: Option<(Hsla, Option<Hsla>)>) -> Div {
         .w(px(15.))
         .rounded(px(2.))
         .border_1()
-        .border_color(c(0x070808));
+        .border_color(hw(0x070808));
     match leds {
         None => base
             .h_full()
             .overflow_hidden()
-            .child(stripes(4., 2., c(0x141719), Some(c(0x101214)), false).size_full()),
+            .child(stripes(4., 2., hw(0x141719), Some(hw(0x101214)), false).size_full()),
         Some((activity, fault)) => base
             .h_full()
             .bg(linear_gradient(
                 180.,
-                linear_color_stop(c(0x2F3539), 0.),
-                linear_color_stop(c(0x1B1F22), 1.),
+                linear_color_stop(hw(0x2F3539), 0.),
+                linear_color_stop(hw(0x1B1F22), 1.),
             ))
             .shadow(vec![shadow(hsla(0., 0., 1., 0.12), 1., 0., 0., true)])
             .flex()
@@ -440,8 +472,8 @@ fn sled(leds: Option<(Hsla, Option<Hsla>)>) -> Div {
                     .rounded(px(1.5))
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(c(0x59626A), 0.),
-                        linear_color_stop(c(0x363C41), 1.),
+                        linear_color_stop(hw(0x59626A), 0.),
+                        linear_color_stop(hw(0x363C41), 1.),
                     )),
             )
             .child(
@@ -450,16 +482,16 @@ fn sled(leds: Option<(Hsla, Option<Hsla>)>) -> Div {
                     .w(px(9.))
                     .rounded(px(1.))
                     .overflow_hidden()
-                    .child(stripes(3., 1.5, c(0x060707), Some(c(0x24292C)), false).size_full()),
+                    .child(stripes(3., 1.5, hw(0x060707), Some(hw(0x24292C)), false).size_full()),
             )
             .child(
                 div()
                     .flex()
                     .gap(px(2.))
-                    .child(dot(activity, 3., 3., activity != c(0x1F3A2C)))
+                    .child(dot(activity, 3., 3., activity != hw(0x1F3A2C)))
                     .child(match fault {
                         Some(f) => dot(f, 3., 3., true),
-                        None => dot(c(0x2A2F33), 3., 3., false),
+                        None => dot(hw(0x2A2F33), 3., 3., false),
                     }),
             ),
     }
@@ -469,9 +501,9 @@ fn sleds(u: &Unit) -> Div {
     let two = u.height_u > 1;
     let slots = if two { 12 } else { 4 };
     let fault = if !u.facts.failed_units.is_empty() {
-        Some(c(RED))
+        Some(hw(RED))
     } else if u.facts.disk_used_pct.unwrap_or(0) >= 70 {
-        Some(c(AMBER))
+        Some(hw(AMBER))
     } else {
         None
     };
@@ -482,7 +514,11 @@ fn sleds(u: &Unit) -> Div {
                 sled(None)
             } else {
                 // The first sleds blink green; idle ones in a big array glow dim.
-                let act = if !two || i < 6 { c(GREEN) } else { c(0x1F3A2C) };
+                let act = if !two || i < 6 {
+                    hw(GREEN)
+                } else {
+                    hw(0x1F3A2C)
+                };
                 sled(Some((act, if i == 0 { fault } else { None })))
             }
         })
@@ -521,11 +557,11 @@ fn vent(u: &Unit) -> Div {
             .shadow(recess())
             .map(|d| {
                 if u.slot_vent {
-                    d.bg(c(0x22272A))
+                    d.bg(hw(0x22272A))
                         .py(px(4.))
-                        .child(stripes(5., 2., c(0x030404), None, true).size_full())
+                        .child(stripes(5., 2., hw(0x030404), None, true).size_full())
                 } else {
-                    d.child(mesh(6., 5.2, 1.5, c(0x030404), c(0x22272A)).size_full())
+                    d.child(mesh(6., 5.2, 1.5, hw(0x030404), hw(0x22272A)).size_full())
                 }
             }),
     )
@@ -547,12 +583,12 @@ fn meter(label: &'static str, v: Option<u8>) -> Div {
                 .gap(px(1.5))
                 .p(px(1.5))
                 .rounded(px(2.))
-                .bg(c(0x060707))
+                .bg(hw(0x060707))
                 .children((0..10).map(|i| {
                     if i < lit {
                         dot(col, 5., 5., true).rounded(px(0.5))
                     } else {
-                        dot(c(0x171B1D), 5., 5., false).rounded(px(0.5))
+                        dot(hw(0x171B1D), 5., 5., false).rounded(px(0.5))
                     }
                 })),
         )
@@ -562,7 +598,7 @@ fn meter(label: &'static str, v: Option<u8>) -> Div {
                 .flex()
                 .justify_end()
                 .text_size(px(8.))
-                .text_color(if v >= 70 { col } else { c(0x89959A) })
+                .text_color(if v >= 70 { col } else { hw(0x89959A) })
                 .child(v.to_string()),
         )
 }
@@ -575,7 +611,7 @@ fn meters(u: &Unit) -> Div {
         .gap(px(3.))
         .font_family(MONO)
         .text_size(px(7.))
-        .text_color(c(0x5F6A70))
+        .text_color(hw(0x5F6A70))
         .child(meter("CPU", u.cpu_pct))
         .child(meter("DSK", u.facts.disk_used_pct))
         .child(meter("RAM", u.facts.mem_used_pct))
@@ -630,14 +666,14 @@ fn lcd(u: &Unit) -> Div {
         .rounded(px(3.))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(c(top), 0.),
-            linear_color_stop(c(bottom), 1.),
+            linear_color_stop(hw(top), 0.),
+            linear_color_stop(hw(bottom), 1.),
         ))
         .border_2()
-        .border_color(c(0x08090A))
+        .border_color(hw(0x08090A))
         .shadow(vec![
             shadow(hsla(0., 0., 1., 0.07), 0., 0., 1., false),
-            shadow(hsla(0., 0., 0., 0.85), 2., 6., 0., true),
+            shadow(shade(0.85), 2., 6., 0., true),
             glow(col.opacity(0.12), 14.),
         ])
         .flex()
@@ -668,14 +704,14 @@ fn lcd(u: &Unit) -> Div {
             div()
                 .absolute()
                 .inset_0()
-                .child(stripes(2., 1., hsla(0., 0., 0., 0.28), None, false).size_full()),
+                .child(stripes(2., 1., shade(0.28), None, false).size_full()),
         )
 }
 
 /// One RJ45 port: link and activity LEDs, the metal jack, the port label.
 fn rj45(label: String, bad: bool, active: bool) -> Div {
-    let link = if bad { c(RED) } else { c(GREEN) };
-    let act = if active { c(AMBER) } else { c(0x2A2F33) };
+    let link = if bad { hw(RED) } else { hw(GREEN) };
+    let act = if active { hw(AMBER) } else { hw(0x2A2F33) };
     let (hi, lo) = if bad {
         (0xFF9A9E, 0xA3383D)
     } else {
@@ -704,10 +740,10 @@ fn rj45(label: String, bad: bool, active: bool) -> Div {
                 .rounded(px(1.5))
                 .bg(linear_gradient(
                     180.,
-                    linear_color_stop(c(hi), 0.),
-                    linear_color_stop(c(lo), 1.),
+                    linear_color_stop(hw(hi), 0.),
+                    linear_color_stop(hw(lo), 1.),
                 ))
-                .when(bad, |d| d.shadow(vec![glow(c(RED).opacity(0.6), 6.)]))
+                .when(bad, |d| d.shadow(vec![glow(hw(RED).opacity(0.6), 6.)]))
                 // The socket: a wide mouth with the clip notch below it.
                 .child(
                     div()
@@ -716,7 +752,7 @@ fn rj45(label: String, bad: bool, active: bool) -> Div {
                         .left(px(1.5))
                         .right(px(1.5))
                         .h(px(6.2))
-                        .bg(c(0x050606)),
+                        .bg(hw(0x050606)),
                 )
                 .child(
                     div()
@@ -725,7 +761,7 @@ fn rj45(label: String, bad: bool, active: bool) -> Div {
                         .left(px(5.))
                         .right(px(5.))
                         .bottom(px(1.5))
-                        .bg(c(0x0B0D0E)),
+                        .bg(hw(0x0B0D0E)),
                 ),
         )
         .child(
@@ -733,7 +769,7 @@ fn rj45(label: String, bad: bool, active: bool) -> Div {
                 .font_family(MONO)
                 .text_size(px(6.5))
                 .line_height(px(8.))
-                .text_color(if bad { c(0xFF9A9E) } else { c(0x7B868B) })
+                .text_color(if bad { hw(0xFF9A9E) } else { hw(0x7B868B) })
                 .child(label),
         )
 }
@@ -783,9 +819,9 @@ fn usb() -> Div {
         .w(px(6.))
         .h(px(13.))
         .rounded(px(1.))
-        .bg(c(0x050606))
+        .bg(hw(0x050606))
         .border_1()
-        .border_color(c(0x6B7478))
+        .border_color(hw(0x6B7478))
         .child(
             div()
                 .absolute()
@@ -793,7 +829,7 @@ fn usb() -> Div {
                 .top(px(1.))
                 .bottom(px(1.))
                 .w(px(1.5))
-                .bg(c(0x3C7FC0)),
+                .bg(hw(0x3C7FC0)),
         )
 }
 
@@ -813,8 +849,8 @@ fn face(pulled: Option<Hsla>, panel: bool) -> Div {
         .rounded(px(3.))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(c(a), 0.),
-            linear_color_stop(c(b), 1.),
+            linear_color_stop(hw(a), 0.),
+            linear_color_stop(hw(b), 1.),
         ))
         .border_1();
     match pulled {
@@ -822,13 +858,13 @@ fn face(pulled: Option<Hsla>, panel: bool) -> Div {
             let mut s = bevel(0.2);
             s.push(shadow(col.opacity(0.22), 0., 0., 1., false));
             s.push(shadow(col.opacity(0.55), 0., 34., -6., false));
-            s.push(shadow(hsla(0., 0., 0., 0.75), 9., 7., 0., false));
+            s.push(shadow(shade(0.75), 9., 7., 0., false));
             s
         }),
         None => d.border_color(hsla(0., 0., 1., 0.075)).shadow({
             let mut s = bevel(0.16);
-            s.push(shadow(hsla(0., 0., 0., 1.), 1., 0., 0., false));
-            s.push(shadow(hsla(0., 0., 0., 1.), 4., 8., -4., false));
+            s.push(shadow(shade(1.), 1., 0., 0., false));
+            s.push(shadow(shade(1.), 4., 8., -4., false));
             s
         }),
     }
@@ -859,11 +895,11 @@ fn lid() -> Div {
                         true,
                     );
                     if let Ok(p) = pb.build() {
-                        w.paint_path(p, c(0x343A3E));
+                        w.paint_path(p, hw(0x343A3E));
                     }
                     let mut x = bw * 0.02 + 6.;
                     while x < bw * 0.98 {
-                        w.paint_quad(fill(rect(&b, x, 0., 1., bh), hsla(0., 0., 0., 0.35)));
+                        w.paint_quad(fill(rect(&b, x, 0., 1., bh), shade(0.35)));
                         x += 7.;
                     }
                 },
@@ -926,7 +962,7 @@ pub fn slot(top_u: u32, height_u: u32, pulled: bool) -> Div {
 
 /// An empty slot, inviting you to rack a server.
 pub fn open_slot(top_u: u32, u_number: u32) -> Div {
-    let amber = c(0xFFC24D);
+    let amber = hw(0xFFC24D);
     div()
         .absolute()
         .top(px(1. + U_PITCH * top_u as f32))
@@ -936,11 +972,11 @@ pub fn open_slot(top_u: u32, u_number: u32) -> Div {
         .rounded(px(3.))
         .border_1()
         .border_dashed()
-        .border_color(c(AMBER).opacity(0.28))
+        .border_color(hw(AMBER).opacity(0.28))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(hsla(0., 0., 0., 0.), 0.),
-            linear_color_stop(c(AMBER).opacity(0.06), 1.),
+            linear_color_stop(shade(0.), 0.),
+            linear_color_stop(hw(AMBER).opacity(0.06), 1.),
         ))
         .flex()
         .items_center()
@@ -948,14 +984,14 @@ pub fn open_slot(top_u: u32, u_number: u32) -> Div {
         .gap(px(8.))
         .font_family(MONO)
         .text_size(px(9.))
-        .text_color(c(0x6B767B))
+        .text_color(hw(0x6B767B))
         .child(
             div()
                 .relative()
                 .size(px(14.))
                 .rounded(px(3.))
                 .border_1()
-                .border_color(c(AMBER).opacity(0.35))
+                .border_color(hw(AMBER).opacity(0.35))
                 .child(
                     div()
                         .absolute()
@@ -992,10 +1028,10 @@ pub fn blank(top_u: u32, brush: bool) -> Div {
             .h(px(16.))
             .mx(px(30.))
             .rounded(px(8.))
-            .bg(c(0x020203))
+            .bg(hw(0x020203))
             .overflow_hidden()
             .shadow(vec![
-                shadow(hsla(0., 0., 0., 1.), 2., 3., 0., true),
+                shadow(shade(1.), 2., 3., 0., true),
                 shadow(hsla(0., 0., 1., 0.07), 1., 0., 0., false),
             ])
             .flex()
@@ -1003,13 +1039,13 @@ pub fn blank(top_u: u32, brush: bool) -> Div {
             .child(
                 div()
                     .h(relative(0.41))
-                    .child(stripes(2.5, 1., c(0x464E54).opacity(0.55), None, true).size_full()),
+                    .child(stripes(2.5, 1., hw(0x464E54).opacity(0.55), None, true).size_full()),
             )
             .child(div().flex_1())
             .child(
                 div()
                     .h(relative(0.41))
-                    .child(stripes(2.5, 1., c(0x464E54).opacity(0.55), None, true).size_full()),
+                    .child(stripes(2.5, 1., hw(0x464E54).opacity(0.55), None, true).size_full()),
             )
     } else {
         div().flex_1().h_full().py(px(8.)).child(
@@ -1018,7 +1054,7 @@ pub fn blank(top_u: u32, brush: bool) -> Div {
                 .rounded(px(2.))
                 .overflow_hidden()
                 .shadow(recess())
-                .child(mesh(5., 4.4, 1.3, c(0x030404), c(0x1B1F22)).size_full()),
+                .child(mesh(5., 4.4, 1.3, hw(0x030404), hw(0x1B1F22)).size_full()),
         )
     };
     slot(top_u, 1, false).child(
@@ -1038,8 +1074,8 @@ pub fn rail(right: bool, units: u32) -> Div {
         .h_full()
         .bg(linear_gradient(
             if right { 270. } else { 90. },
-            linear_color_stop(c(0x1C2023), 0.),
-            linear_color_stop(c(0x2A2F33), 1.),
+            linear_color_stop(hw(0x1C2023), 0.),
+            linear_color_stop(hw(0x2A2F33), 1.),
         ))
         .child(
             canvas(
@@ -1051,12 +1087,12 @@ pub fn rail(right: bool, units: u32) -> Div {
                     let bh = f32::from(b.size.height);
                     let (outer, inner) = if right { (bw - 1., 0.) } else { (0., bw - 1.) };
                     w.paint_quad(fill(rect(&b, outer, 0., 1., bh), hsla(0., 0., 1., 0.06)));
-                    w.paint_quad(fill(rect(&b, inner, 0., 1., bh), c(0x000000)));
+                    w.paint_quad(fill(rect(&b, inner, 0., 1., bh), hw(0x000000)));
                     for u in 0..units {
                         let y0 = U_PITCH * u as f32;
                         for hy in [4.1, 22., 39.9] {
                             w.paint_quad(
-                                fill(rect(&b, hole_x, y0 + hy, 6., 6.), c(0x030304))
+                                fill(rect(&b, hole_x, y0 + hy, 6., 6.), hw(0x030304))
                                     .corner_radii(px(0.7)),
                             );
                             w.paint_quad(fill(
@@ -1064,7 +1100,7 @@ pub fn rail(right: bool, units: u32) -> Div {
                                 hsla(0., 0., 1., 0.09),
                             ));
                         }
-                        w.paint_quad(fill(rect(&b, num_x, y0, 13., 0.7), hsla(0., 0., 0., 0.55)));
+                        w.paint_quad(fill(rect(&b, num_x, y0, 13., 0.7), shade(0.55)));
                     }
                 },
             )
@@ -1083,7 +1119,7 @@ pub fn rail(right: bool, units: u32) -> Div {
                 .justify_center()
                 .font_family(MONO)
                 .text_size(px(7.5))
-                .text_color(c(0x7F8A8F))
+                .text_color(hw(0x7F8A8F))
                 .child((units - k).to_string())
         }))
 }
@@ -1096,7 +1132,7 @@ fn perf_strip() -> Div {
         .rounded(px(3.))
         .overflow_hidden()
         .shadow(recess())
-        .child(mesh(5., 5., 1.2, c(0x050606), c(0x202427)).size_full())
+        .child(mesh(5., 5., 1.2, hw(0x050606), hw(0x202427)).size_full())
 }
 
 /// The cabinet's top cap: grilles, the rack badge, a summary, the key lock
@@ -1110,14 +1146,14 @@ pub fn cap(meta: String) -> Div {
         .rounded_b(px(4.))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(c(0x2A2F33), 0.),
-            linear_color_stop(c(0x141619), 1.),
+            linear_color_stop(hw(0x2A2F33), 0.),
+            linear_color_stop(hw(0x141619), 1.),
         ))
         .border_1()
         .border_color(hsla(0., 0., 1., 0.07))
         .shadow(vec![
             shadow(hsla(0., 0., 1., 0.12), 1., 0., 0., true),
-            shadow(hsla(0., 0., 0., 1.), 2., 0., 0., false),
+            shadow(shade(1.), 2., 0., 0., false),
         ])
         .flex()
         .items_center()
@@ -1130,15 +1166,15 @@ pub fn cap(meta: String) -> Div {
                 .rounded(px(3.))
                 .bg(linear_gradient(
                     180.,
-                    linear_color_stop(c(0x0B0D0E), 0.),
-                    linear_color_stop(c(0x111416), 1.),
+                    linear_color_stop(hw(0x0B0D0E), 0.),
+                    linear_color_stop(hw(0x111416), 1.),
                 ))
                 .border_1()
                 .border_color(hsla(0., 0., 1., 0.1))
                 .shadow(recess())
                 .font_family(MONO)
                 .text_size(px(9.5))
-                .text_color(c(0xB4BDC1))
+                .text_color(hw(0xB4BDC1))
                 .child("RACKLINE  ·  RACK 01"),
         )
         .child(
@@ -1148,7 +1184,7 @@ pub fn cap(meta: String) -> Div {
                 .truncate()
                 .font_family(MONO)
                 .text_size(px(9.5))
-                .text_color(c(0x7B868B))
+                .text_color(hw(0x7B868B))
                 .child(meta),
         )
         // Key lock.
@@ -1159,16 +1195,16 @@ pub fn cap(meta: String) -> Div {
                 .rounded_full()
                 .bg(linear_gradient(
                     150.,
-                    linear_color_stop(c(0xC9D0D3), 0.),
-                    linear_color_stop(c(0x2B3033), 1.),
+                    linear_color_stop(hw(0xC9D0D3), 0.),
+                    linear_color_stop(hw(0x2B3033), 1.),
                 ))
                 .border_1()
-                .border_color(hsla(0., 0., 0., 0.4))
-                .shadow(vec![shadow(hsla(0., 0., 0., 1.), 1., 2., 0., false)])
+                .border_color(shade(0.4))
+                .shadow(vec![shadow(shade(1.), 1., 2., 0., false)])
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().w(px(2.)).h(px(8.)).rounded(px(1.)).bg(c(0x0B0C0D))),
+                .child(div().w(px(2.)).h(px(8.)).rounded(px(1.)).bg(hw(0x0B0C0D))),
         )
         .child(
             div()
@@ -1178,11 +1214,11 @@ pub fn cap(meta: String) -> Div {
                 .px(px(6.))
                 .py(px(4.))
                 .rounded(px(4.))
-                .bg(c(0x0A0B0C))
-                .shadow(vec![shadow(hsla(0., 0., 0., 1.), 1., 2., 0., true)])
-                .child(dot(c(RED), 6., 6., true))
-                .child(dot(c(AMBER), 6., 6., true))
-                .child(dot(c(GREEN), 6., 6., true)),
+                .bg(hw(0x0A0B0C))
+                .shadow(vec![shadow(shade(1.), 1., 2., 0., true)])
+                .child(dot(hw(RED), 6., 6., true))
+                .child(dot(hw(AMBER), 6., 6., true))
+                .child(dot(hw(GREEN), 6., 6., true)),
         )
         .child(perf_strip())
 }
@@ -1195,10 +1231,10 @@ pub fn bay(slots: Vec<AnyElement>) -> Div {
         .h(px(U_PITCH * RACK_U as f32))
         .flex()
         .rounded(px(4.))
-        .bg(c(0x040505))
+        .bg(hw(0x040505))
         .shadow(vec![
-            shadow(hsla(0., 0., 0., 1.), 0., 0., 1., true),
-            shadow(hsla(0., 0., 0., 1.), 10., 24., 0., true),
+            shadow(shade(1.), 0., 0., 1., true),
+            shadow(shade(1.), 10., 24., 0., true),
         ])
         .child(rail(false, RACK_U))
         .child(div().relative().flex_1().h_full().children(slots))
@@ -1217,11 +1253,11 @@ pub fn pdu_seg(n: usize, color: Hsla, label: &'static str) -> Div {
         .rounded(px(3.))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(c(0x07090A), 0.),
-            linear_color_stop(c(0x0C0F10), 1.),
+            linear_color_stop(hw(0x07090A), 0.),
+            linear_color_stop(hw(0x0C0F10), 1.),
         ))
         .shadow(vec![
-            shadow(hsla(0., 0., 0., 1.), 1., 3., 0., true),
+            shadow(shade(1.), 1., 3., 0., true),
             shadow(hsla(0., 0., 1., 0.05), 1., 0., 0., false),
         ])
         .child(
@@ -1235,7 +1271,7 @@ pub fn pdu_seg(n: usize, color: Hsla, label: &'static str) -> Div {
         .child(
             div()
                 .text_size(px(8.5))
-                .text_color(c(0x7B868B))
+                .text_color(hw(0x7B868B))
                 .child(label),
         )
 }
@@ -1250,14 +1286,14 @@ pub fn pdu(plug: Svg, segs: Vec<Div>) -> Div {
         .rounded_b(px(7.))
         .bg(linear_gradient(
             180.,
-            linear_color_stop(c(0x24292C), 0.),
-            linear_color_stop(c(0x111315), 1.),
+            linear_color_stop(hw(0x24292C), 0.),
+            linear_color_stop(hw(0x111315), 1.),
         ))
         .border_1()
         .border_color(hsla(0., 0., 1., 0.07))
         .shadow(vec![
             shadow(hsla(0., 0., 1., 0.1), 1., 0., 0., true),
-            shadow(hsla(0., 0., 0., 1.), 1., 0., 0., false),
+            shadow(shade(1.), 1., 0., 0., false),
         ])
         .flex()
         .items_center()
@@ -1267,8 +1303,8 @@ pub fn pdu(plug: Svg, segs: Vec<Div>) -> Div {
                 .flex_none()
                 .size(px(24.))
                 .rounded(px(5.))
-                .bg(c(0x0B0D0E))
-                .shadow(vec![shadow(hsla(0., 0., 0., 1.), 1., 2., 0., true)])
+                .bg(hw(0x0B0D0E))
+                .shadow(vec![shadow(shade(1.), 1., 2., 0., true)])
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1279,7 +1315,7 @@ pub fn pdu(plug: Svg, segs: Vec<Div>) -> Div {
                 .mr(px(4.))
                 .font_family(MONO)
                 .text_size(px(9.))
-                .text_color(c(0x7B868B))
+                .text_color(hw(0x7B868B))
                 .child("FLEET"),
         )
         .children(segs)
@@ -1290,9 +1326,9 @@ pub fn pdu(plug: Svg, segs: Vec<Div>) -> Div {
                 .size(px(14.))
                 .h(px(18.))
                 .rounded(px(3.))
-                .bg(c(0x07090A))
+                .bg(hw(0x07090A))
                 .shadow(vec![
-                    shadow(hsla(0., 0., 0., 1.), 1., 2., 0., true),
+                    shadow(shade(1.), 1., 2., 0., true),
                     shadow(hsla(0., 0., 1., 0.05), 1., 0., 0., false),
                 ])
                 .child(
@@ -1303,7 +1339,7 @@ pub fn pdu(plug: Svg, segs: Vec<Div>) -> Div {
                         .w(px(2.))
                         .h(px(6.))
                         .rounded(px(1.))
-                        .bg(c(0x262B2E)),
+                        .bg(hw(0x262B2E)),
                 )
                 .child(
                     div()
@@ -1313,7 +1349,7 @@ pub fn pdu(plug: Svg, segs: Vec<Div>) -> Div {
                         .w(px(2.))
                         .h(px(6.))
                         .rounded(px(1.))
-                        .bg(c(0x262B2E)),
+                        .bg(hw(0x262B2E)),
                 )
         })))
 }
@@ -1327,10 +1363,10 @@ pub fn cabinet(cap: Div, bay: Div, pdu: Div) -> Div {
             .rounded_b(px(4.))
             .bg(linear_gradient(
                 180.,
-                linear_color_stop(c(0x1B1E21), 0.),
-                linear_color_stop(c(0x0A0B0C), 1.),
+                linear_color_stop(hw(0x1B1E21), 0.),
+                linear_color_stop(hw(0x0A0B0C), 1.),
             ))
-            .shadow(vec![shadow(hsla(0., 0., 0., 1.), 4., 8., 0., false)])
+            .shadow(vec![shadow(shade(1.), 4., 8., 0., false)])
     };
     div()
         .relative()
@@ -1342,16 +1378,16 @@ pub fn cabinet(cap: Div, bay: Div, pdu: Div) -> Div {
         .rounded(px(12.))
         .bg(linear_gradient(
             90.,
-            linear_color_stop(c(0x1B1F22), 0.),
-            linear_color_stop(c(0x16191C), 1.),
+            linear_color_stop(hw(0x1B1F22), 0.),
+            linear_color_stop(hw(0x16191C), 1.),
         ))
         .border_1()
         .border_color(hsla(0., 0., 1., 0.08))
         .shadow(vec![
             shadow(hsla(0., 0., 1., 0.12), 1., 0., 0., true),
-            shadow(hsla(0., 0., 0., 0.8), -1., 0., 0., true),
-            shadow(hsla(0., 0., 0., 1.), 40., 70., -30., false),
-            shadow(hsla(0., 0., 0., 1.), 0., 0., 1., false),
+            shadow(shade(0.8), -1., 0., 0., true),
+            shadow(shade(1.), 40., 70., -30., false),
+            shadow(shade(1.), 0., 0., 1., false),
         ])
         .child(cap)
         .child(bay)

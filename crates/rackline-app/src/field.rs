@@ -25,6 +25,10 @@ pub enum FieldId {
     AddName,
     TunnelLocal,
     TunnelRemote,
+    AuthUser,
+    AuthKey,
+    AuthPassphrase,
+    AuthPassword,
 }
 
 pub struct Field {

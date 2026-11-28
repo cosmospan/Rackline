@@ -20,7 +20,9 @@ use crate::{icon, Rackline, Screen};
 pub fn risk_line(u: &Unit) -> String {
     match &u.scan {
         Scan::Pending => return "scanning…".into(),
-        Scan::Failed(w) if w.contains("CHANGED") => return "host key changed".into(),
+        Scan::Failed(w) if w.to_lowercase().contains("changed") => {
+            return "host key changed".into()
+        }
         Scan::Failed(_) => return "not reachable".into(),
         _ => {}
     }
@@ -959,7 +961,7 @@ impl Rackline {
             .into_any_element()
     }
 
-    fn host_key_card(
+    pub(crate) fn host_key_card(
         &self,
         ix: usize,
         name: String,
@@ -967,37 +969,66 @@ impl Rackline {
         cx: &mut Context<Self>,
     ) -> Div {
         let t = self.theme;
-        let (title, body, trusted, presented) = match &hk {
-            HostKeyError::Changed { fingerprint, trusted, .. } => (
+        let server = &self.fleet[ix].server;
+        let addr = rackline_ssh::known_name(&server.host, server.port);
+        let (title, body, trusted, presented, key) = match &hk {
+            HostKeyError::Changed {
+                fingerprint,
+                trusted,
+                key,
+                ..
+            } => (
                 format!("Connection to {name} blocked"),
-                "Its identity changed. Normal after a rebuild, but also exactly what an intercept looks like.",
+                "Its host key changed since you trusted it. That is normal after a rebuild or a \
+                 reinstall, and it is also exactly what someone intercepting the connection \
+                 would look like. Compare the new fingerprint with the server's own console \
+                 before trusting it.",
                 Some(trusted.clone()),
                 fingerprint.clone(),
+                key.clone(),
             ),
-            HostKeyError::Unknown { fingerprint, .. } => (
+            HostKeyError::Unknown {
+                fingerprint, key, ..
+            } => (
                 format!("{name} is not verified yet"),
-                "Rackline has never seen this server's key. Compare it with your provider console before trusting it.",
+                "Rackline has never seen this server's key. Compare it with your provider \
+                 console before trusting it.",
                 None,
                 fingerprint.clone(),
+                key.clone(),
             ),
             HostKeyError::Revoked { .. } => (
                 format!("{name}'s key is revoked"),
                 "known_hosts marks this key as revoked. Rackline will not connect.",
                 None,
                 String::new(),
+                String::new(),
             ),
         };
-        let short = |s: &str| {
-            if s.len() > 30 {
-                format!("{}…{}", &s[..18], &s[s.len() - 8..])
-            } else {
-                s.to_string()
+        let ty = key
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        // Where the old key came from, so you know what to clean up.
+        let source = match &trusted {
+            Some(tr) if self.data.pins.iter().any(|p| &p.fingerprint == tr) => {
+                "pinned in Rackline".to_string()
             }
+            Some(_) => "from ~/.ssh/known_hosts".to_string(),
+            None => String::new(),
         };
-        let key_box = |label: &'static str, v: String, good: bool| {
+        let pub_file = match ty.as_str() {
+            "ssh-ed25519" => "ssh_host_ed25519_key.pub",
+            "ssh-rsa" => "ssh_host_rsa_key.pub",
+            t if t.starts_with("ecdsa") => "ssh_host_ecdsa_key.pub",
+            _ => "ssh_host_*_key.pub",
+        };
+        let key_box = |label: String, sub: String, v: String, good: bool| {
             let col = if good { t.ok } else { t.danger };
             div()
                 .flex_1()
+                .min_w_0()
                 .p(px(11.))
                 .rounded(px(9.))
                 .border_1()
@@ -1008,20 +1039,36 @@ impl Rackline {
                 .gap(px(5.))
                 .child(
                     div()
-                        .text_size(px(9.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(col)
-                        .child(label),
+                        .flex()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(col)
+                                .child(label),
+                        )
+                        .child(div().text_size(px(9.5)).text_color(t.faint).child(sub)),
                 )
                 .child(
                     div()
                         .font_family(MONO)
                         .text_size(px(11.5))
                         .text_color(col)
+                        .whitespace_normal()
                         .child(v),
                 )
         };
         let revoked = matches!(hk, HostKeyError::Revoked { .. });
+        let confirming = self.hk_confirm == Some(ix);
+        let tail = presented
+            .chars()
+            .rev()
+            .take(6)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect::<String>();
         glass(&t)
             .border_color(t.danger.opacity(0.35))
             .bg(linear_gradient(
@@ -1052,6 +1099,8 @@ impl Rackline {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap(px(3.))
@@ -1062,7 +1111,13 @@ impl Rackline {
                                     .text_color(t.ink)
                                     .child(title),
                             )
-                            .child(div().text_size(px(12.)).text_color(t.muted).child(body)),
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(t.muted)
+                                    .whitespace_normal()
+                                    .child(body),
+                            ),
                     ),
             )
             .when(!presented.is_empty(), |d| {
@@ -1071,24 +1126,83 @@ impl Rackline {
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .children(trusted.map(|tr| key_box("TRUSTED BEFORE", short(&tr), true)))
-                        .child(icon("arrow-right", 16., t.danger))
-                        .child(key_box("PRESENTED NOW", short(&presented), false)),
+                        .children(
+                            trusted.clone().map(|tr| {
+                                key_box("TRUSTED BEFORE".into(), source.clone(), tr, true)
+                            }),
+                        )
+                        .when(trusted.is_some(), |d| {
+                            d.child(icon("arrow-right", 16., t.danger))
+                        })
+                        .child(key_box(
+                            "PRESENTED NOW".into(),
+                            format!("{ty} · {addr}"),
+                            presented.clone(),
+                            false,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(t.muted)
+                                .whitespace_normal()
+                                .child(
+                                    "To check, open the server's console in your provider's \
+                                     dashboard (not over SSH) and run:",
+                                ),
+                        )
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_size(px(11.))
+                                .text_color(t.ink)
+                                .child(format!("ssh-keygen -lf /etc/ssh/{pub_file}")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(t.muted)
+                                .whitespace_normal()
+                                .child(
+                                    "Trust it only if the SHA256 line matches PRESENTED NOW \
+                                     exactly. If you already fixed known_hosts yourself, \
+                                     press Try again.",
+                                ),
+                        ),
                 )
             })
             .when(!revoked, |d| {
                 d.child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(10.))
+                        .child(div().flex_1())
                         .child(
                             div()
-                                .flex_1()
-                                .font_family(MONO)
-                                .text_size(px(10.5))
-                                .text_color(t.faint)
-                                .child("verify from your provider console"),
+                                .id("hk-retry")
+                                .h(px(28.))
+                                .px(px(11.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(t.glass_line)
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .text_color(t.ink)
+                                .cursor_pointer()
+                                .child("Try again")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.hk_confirm = None;
+                                    this.reconnect(ix, cx);
+                                    cx.notify();
+                                })),
                         )
                         .child(
                             div()
@@ -1098,19 +1212,30 @@ impl Rackline {
                                 .rounded(px(6.))
                                 .border_1()
                                 .border_color(t.danger.opacity(0.5))
-                                .bg(t.danger.opacity(0.06))
+                                .bg(t.danger.opacity(if confirming { 0.16 } else { 0.06 }))
                                 .flex()
                                 .items_center()
                                 .text_size(px(12.))
                                 .text_color(t.danger)
                                 .cursor_pointer()
-                                .child("Trust new key")
+                                .child(if confirming {
+                                    format!("It matches …{tail}. Trust it")
+                                } else {
+                                    "Trust new key…".to_string()
+                                })
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.trust_key(ix, cx)
+                                    if this.hk_confirm == Some(ix) {
+                                        this.hk_confirm = None;
+                                        this.trust_key(ix, cx);
+                                    } else {
+                                        this.hk_confirm = Some(ix);
+                                        cx.notify();
+                                    }
                                 })),
                         )
                         .child(glow_button("keep-blocked", "Keep blocked", "esc").on_click(
                             cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.hk_confirm = None;
                                 this.hk_dismissed.insert(ix);
                                 cx.notify();
                             }),

@@ -156,6 +156,7 @@ impl Rackline {
             HostKeyError::Revoked { .. } => return,
         };
         let s = &self.fleet[ix].server;
+        let (s_host, s_port) = (s.host.clone(), s.port);
         let host = if s.port == 22 {
             s.host.clone()
         } else {
@@ -169,7 +170,14 @@ impl Rackline {
             added: now(),
         });
         self.save_vault();
-        self.reconnect(ix, cx);
+        // Every server at that address now has the key you checked.
+        let addr = (s_host, s_port);
+        for i in 0..self.fleet.len() {
+            let o = &self.fleet[i].server;
+            if i == ix || (o.host.as_str(), o.port) == (addr.0.as_str(), addr.1) {
+                self.reconnect(i, cx);
+            }
+        }
         cx.notify();
     }
 
