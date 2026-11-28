@@ -118,7 +118,105 @@ pub fn eyebrow(t: &Theme, s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
-/// The amber call to action with its shortcut.
+/// Button variants, one look across the app: solid fills, a 1 px border,
+/// 7 px corners, and darker on hover and press. No gradients, no glow.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Btn {
+    /// The one main action on a screen.
+    Primary,
+    /// Everything else that does something.
+    Secondary,
+    /// Low-emphasis actions inside cards and lists.
+    Ghost,
+    /// Actions that trust, remove or override something.
+    Danger,
+}
+
+const PRIMARY: u32 = 0xF5A524;
+const PRIMARY_HOVER: u32 = 0xFFB23F;
+const PRIMARY_DOWN: u32 = 0xE0940F;
+const PRIMARY_LINE: u32 = 0xC9820A;
+const PRIMARY_INK: u32 = 0x1A1204;
+
+/// A button in `t`'s colours. Add `.on_click` and, when it can't be used now,
+/// [`disabled`].
+pub fn btn(
+    t: &Theme,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    v: Btn,
+) -> Stateful<Div> {
+    let dark = t.mode == Mode::Dark;
+    let base = div()
+        .id(id)
+        .flex_none()
+        .h(px(32.))
+        .px(px(14.))
+        .rounded(px(7.))
+        .border_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .child(label.into());
+    let tint = |a: f32| {
+        if dark {
+            hsla(0., 0., 1., a)
+        } else {
+            hsla(0., 0., 0., a)
+        }
+    };
+    match v {
+        Btn::Primary => base
+            .bg(c(PRIMARY))
+            .border_color(c(PRIMARY_LINE))
+            .text_color(c(PRIMARY_INK))
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|d| d.bg(c(PRIMARY_HOVER)))
+            .active(|d| d.bg(c(PRIMARY_DOWN))),
+        Btn::Secondary => base
+            .bg(if dark { c(0x1A1D20) } else { c(0xFFFFFF) })
+            .border_color(if dark { c(0x30353A) } else { c(0xD6D1C8) })
+            .text_color(t.ink)
+            .hover(move |d| d.bg(if dark { c(0x22262A) } else { c(0xF4F1EC) }))
+            .active(move |d| d.bg(if dark { c(0x15181A) } else { c(0xEAE6DF) })),
+        Btn::Ghost => base
+            .border_color(hsla(0., 0., 0., 0.))
+            .text_color(t.muted)
+            .hover(move |d| d.bg(tint(0.06)).text_color(t.ink))
+            .active(move |d| d.bg(tint(0.1))),
+        Btn::Danger => base
+            .bg(t.danger.opacity(if dark { 0.12 } else { 0.08 }))
+            .border_color(t.danger.opacity(0.55))
+            .text_color(t.danger)
+            .hover(move |d| d.bg(t.danger.opacity(0.2)))
+            .active(move |d| d.bg(t.danger.opacity(0.28))),
+    }
+}
+
+/// Greyed out and inert.
+pub fn disabled(d: Stateful<Div>) -> Stateful<Div> {
+    d.opacity(0.45).cursor_default()
+}
+
+/// The keyboard shortcut chip inside a button.
+pub fn kbd(keys: &'static str) -> Div {
+    div()
+        .px(px(5.))
+        .py(px(1.))
+        .rounded(px(4.))
+        .bg(rgba(0x1A12041F))
+        .font_family(MONO)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .child(keys)
+}
+
+/// The primary action with its shortcut. Kept under its old name; it is a
+/// solid [`Btn::Primary`] now.
 pub fn glow_button(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -128,40 +226,24 @@ pub fn glow_button(
     div()
         .id(id)
         .flex_none()
-        .h(px(34.))
-        .pl(px(16.))
-        .pr(px(14.))
-        .rounded(px(8.))
+        .h(px(32.))
+        .px(px(14.))
+        .rounded(px(7.))
         .border_1()
-        .border_color(rgba(0xFFD27A99))
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(c(0xFFC24D), 0.),
-            linear_color_stop(c(0xFF8A3D), 1.),
-        ))
-        .shadow(vec![
-            shadow(hsla(0., 0., 1., 0.45), 1., 0., 0., true),
-            shadow(c(0xFF8A3D).opacity(0.55), 8., 24., -6., false),
-        ])
+        .border_color(c(PRIMARY_LINE))
+        .bg(c(PRIMARY))
+        .hover(|d| d.bg(c(PRIMARY_HOVER)))
+        .active(|d| d.bg(c(PRIMARY_DOWN)))
         .flex()
         .items_center()
+        .justify_center()
         .gap(px(10.))
         .text_size(px(12.5))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c(0x1A1204))
+        .text_color(c(PRIMARY_INK))
         .cursor_pointer()
         .child(label)
-        .child(
-            div()
-                .px(px(5.))
-                .py(px(1.))
-                .rounded(px(4.))
-                .bg(rgba(0x1A120424))
-                .font_family(MONO)
-                .text_size(px(10.5))
-                .font_weight(FontWeight::MEDIUM)
-                .child(keys),
-        )
+        .when(!keys.is_empty(), |d| d.child(kbd(keys)))
 }
 
 /// Small rounded pill with an icon, as in the dashboard header.
@@ -1086,19 +1168,8 @@ impl Rackline {
                     .rounded(px(9.))
                     .border_1()
                     .border_color(hsla(0., 0., if dark { 1. } else { 0. }, 0.07))
-                    .bg(if dark {
-                        linear_gradient(
-                            180.,
-                            linear_color_stop(c(0x121517), 0.),
-                            linear_color_stop(c(0x0B0D0E), 1.),
-                        )
-                    } else {
-                        linear_gradient(
-                            180.,
-                            linear_color_stop(c(0xFFFFFF), 0.),
-                            linear_color_stop(c(0xF8F6F1), 1.),
-                        )
-                    })
+                    .bg(if dark { c(0x111416) } else { c(0xFFFFFF) })
+                    .hover(move |d| d.bg(if dark { c(0x171B1E) } else { c(0xF6F3EE) }))
                     .flex()
                     .items_center()
                     .gap(px(9.))

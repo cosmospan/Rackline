@@ -952,27 +952,7 @@ impl Rackline {
                     .gap(px(10.))
                     .px(px(10.))
                     .mb(px(20.))
-                    .child(
-                        div()
-                            .size(px(36.))
-                            .rounded(px(9.))
-                            .bg(linear_gradient(
-                                180.,
-                                linear_color_stop(c(0xFFC24D), 0.),
-                                linear_color_stop(c(0xFF6A3D), 1.),
-                            ))
-                            .shadow(vec![rack::shadow(
-                                c(0xFF8A3D).opacity(0.5),
-                                4.,
-                                18.,
-                                -4.,
-                                false,
-                            )])
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("rows-3", 20., c(0x2A1606))),
-                    )
+                    .child(img("brand/app-128.png").size(px(40.)).flex_none())
                     .child(
                         div()
                             .flex()

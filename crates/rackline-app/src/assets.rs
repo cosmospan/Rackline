@@ -115,12 +115,25 @@ pub const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/GeistMono-SemiBold.ttf"),
 ];
 
+/// The app icon (Keyhole Unit), drawn at 2-3x so it stays crisp.
+const BRAND: &[(&str, &[u8])] = &[
+    (
+        "brand/app-64.png",
+        include_bytes!("../assets/brand/app-64.png"),
+    ),
+    (
+        "brand/app-128.png",
+        include_bytes!("../assets/brand/app-128.png"),
+    ),
+];
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(ICONS
             .iter()
+            .chain(BRAND)
             .find(|(p, _)| *p == path)
             .map(|(_, b)| Cow::Borrowed(*b)))
     }

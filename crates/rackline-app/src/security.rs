@@ -1185,45 +1185,33 @@ impl Rackline {
                         .gap(px(10.))
                         .child(div().flex_1())
                         .child(
-                            div()
-                                .id("hk-retry")
-                                .h(px(28.))
-                                .px(px(11.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(t.glass_line)
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.))
-                                .text_color(t.ink)
-                                .cursor_pointer()
-                                .child("Try again")
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            crate::server::btn(
+                                &t,
+                                "hk-retry",
+                                "Try again",
+                                crate::server::Btn::Ghost,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
                                     this.hk_confirm = None;
                                     this.reconnect(ix, cx);
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         )
                         .child(
-                            div()
-                                .id("trust-new")
-                                .h(px(28.))
-                                .px(px(11.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(t.danger.opacity(0.5))
-                                .bg(t.danger.opacity(if confirming { 0.16 } else { 0.06 }))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.))
-                                .text_color(t.danger)
-                                .cursor_pointer()
-                                .child(if confirming {
+                            crate::server::btn(
+                                &t,
+                                "trust-new",
+                                if confirming {
                                     format!("It matches …{tail}. Trust it")
                                 } else {
                                     "Trust new key…".to_string()
-                                })
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                },
+                                crate::server::Btn::Danger,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
                                     if this.hk_confirm == Some(ix) {
                                         this.hk_confirm = None;
                                         this.trust_key(ix, cx);
@@ -1231,7 +1219,8 @@ impl Rackline {
                                         this.hk_confirm = Some(ix);
                                         cx.notify();
                                     }
-                                })),
+                                },
+                            )),
                         )
                         .child(glow_button("keep-blocked", "Keep blocked", "esc").on_click(
                             cx.listener(move |this, _: &ClickEvent, _, cx| {

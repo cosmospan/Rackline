@@ -154,7 +154,12 @@ jobs:
           [ -f "$NOTES" ] || NOTES=/dev/null
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
-            gh release edit "$TAG" --notes-file "$NOTES"
+            if [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = "true" ]; then
+              # Still a draft: the tag it will create follows the commit just built.
+              gh release edit "$TAG" --notes-file "$NOTES" --target "$GITHUB_SHA"
+            else
+              gh release edit "$TAG" --notes-file "$NOTES"
+            fi
           else
             gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "Rackline $TAG" --notes-file "$NOTES"
           fi

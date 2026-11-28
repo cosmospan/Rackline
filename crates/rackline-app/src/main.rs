@@ -334,11 +334,7 @@ impl Rackline {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().size(px(18.)).rounded(px(5.)).bg(linear_gradient(
-                        180.,
-                        linear_color_stop(rgb(0xFFC24D), 0.),
-                        linear_color_stop(t.ember, 1.),
-                    )))
+                    .child(img("brand/app-64.png").size(px(22.)).flex_none())
                     .child(
                         div()
                             .text_size(px(13.))
@@ -508,49 +504,19 @@ impl Rackline {
                             )
                     })
                     .when(on && dark, |d| {
-                        d.bg(linear_gradient(
-                            0.,
-                            linear_color_stop(rack::c(0xFF963C).opacity(0.30), 0.),
-                            linear_color_stop(rack::c(0xFFB224).opacity(0.06), 0.8),
-                        ))
-                        .border_color(rack::c(0xFFBE5A).opacity(0.35))
-                        .shadow(vec![
-                            BoxShadow {
-                                color: hsla(0., 0., 1., 0.12),
-                                offset: point(px(0.), px(1.)),
-                                blur_radius: px(0.),
-                                spread_radius: px(0.),
-                                inset: true,
-                            },
-                            BoxShadow {
-                                color: rack::c(0xFF8A3D).opacity(0.6),
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(18.),
-                                spread_radius: px(-4.),
-                                inset: false,
-                            },
-                        ])
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(-12.))
-                                .top(px(10.))
-                                .bottom(px(10.))
-                                .w(px(3.))
-                                .rounded_r(px(3.))
-                                .bg(linear_gradient(
-                                    180.,
-                                    linear_color_stop(rack::c(0xFFD27A), 0.),
-                                    linear_color_stop(rack::c(0xFF6A3D), 1.),
-                                ))
-                                .shadow(vec![BoxShadow {
-                                    color: rack::c(0xFF8A3D),
-                                    offset: point(px(0.), px(0.)),
-                                    blur_radius: px(10.),
-                                    spread_radius: px(0.),
-                                    inset: false,
-                                }]),
-                        )
+                        // Night shift: a solid tinted tile and the amber edge marker.
+                        d.bg(rack::c(0xF5A524).opacity(0.14))
+                            .border_color(rack::c(0xF5A524).opacity(0.45))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(-12.))
+                                    .top(px(10.))
+                                    .bottom(px(10.))
+                                    .w(px(3.))
+                                    .rounded_r(px(3.))
+                                    .bg(rack::c(0xF5A524)),
+                            )
                     })
                     .hover(move |d| {
                         d.bg(if dark {
@@ -754,52 +720,25 @@ impl Rackline {
                     .child("Riskiest on top")
                     .child(icon("chevron-down", 12., t.faint)),
             )
-            .child(
-                div()
-                    .id("fix-safely")
-                    .h(px(34.))
-                    .px(px(16.))
-                    .rounded(px(9.))
-                    .when(fixable == 0, |d| d.opacity(0.45))
-                    .when(fixable > 0, |d| d.cursor_pointer())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .child({
+                let label = match fixable {
+                    1 => "Fix 1 thing safely".to_string(),
+                    n => format!("Fix {n} things safely"),
+                };
+                let b = server::glow_button("fix-safely", label, "⌘F").on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
                         if fixable > 0 {
                             this.screen = Screen::Security;
                             cx.notify();
                         }
-                    }))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(rgb(0xFFC24D), 0.),
-                        linear_color_stop(rgb(0xFF8A3D), 1.),
-                    ))
-                    .shadow(vec![BoxShadow {
-                        color: rgb(0xFF8A3D).into(),
-                        offset: point(px(0.), px(6.)),
-                        blur_radius: px(20.),
-                        spread_radius: px(-8.),
-                        inset: false,
-                    }])
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.accent_ink)
-                    .child(match fixable {
-                        1 => "Fix 1 thing safely".to_string(),
-                        n => format!("Fix {n} things safely"),
-                    })
-                    .child(
-                        div()
-                            .px(px(5.))
-                            .rounded(px(4.))
-                            .bg(hsla(0., 0., 0., 0.15))
-                            .font_family(MONO)
-                            .text_size(px(10.))
-                            .child("⌘F"),
-                    ),
-            )
+                    },
+                ));
+                if fixable == 0 {
+                    server::disabled(b)
+                } else {
+                    b
+                }
+            })
     }
 
     /// Top rack unit number of each server, counting down from the top.

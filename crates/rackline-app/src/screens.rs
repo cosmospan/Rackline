@@ -36,33 +36,16 @@ fn eyebrow(t: &Theme, s: impl Into<SharedString>) -> Div {
 }
 
 fn button(t: &Theme, id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
-    let d = div()
-        .id(id)
-        .h(px(30.))
-        .px(px(14.))
-        .rounded(px(8.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .text_size(px(12.5))
-        .cursor_pointer();
-    if primary {
-        d.bg(linear_gradient(
-            180.,
-            linear_color_stop(rgb(0xFFC24D), 0.),
-            linear_color_stop(rgb(0xFF8A3D), 1.),
-        ))
-        .text_color(t.accent_ink)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
-    } else {
-        d.bg(hsla(0., 0., 0.5, 0.08))
-            .border_1()
-            .border_color(t.glass_line)
-            .text_color(t.ink)
-            .hover(|d| d.bg(hsla(0., 0., 0.5, 0.14)))
-            .child(label)
-    }
+    crate::server::btn(
+        t,
+        id,
+        label,
+        if primary {
+            crate::server::Btn::Primary
+        } else {
+            crate::server::Btn::Secondary
+        },
+    )
 }
 
 impl Rackline {
@@ -1320,22 +1303,9 @@ impl Rackline {
     }
 }
 
-/// A quiet outlined button.
+/// A secondary button, for retries and other next steps.
 pub fn ghost_button(t: &Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .h(px(30.))
-        .px(px(12.))
-        .rounded(px(7.))
-        .border_1()
-        .border_color(t.glass_line)
-        .flex()
-        .items_center()
-        .text_size(px(12.))
-        .text_color(t.ink)
-        .cursor_pointer()
-        .child(label)
+    crate::server::btn(t, id, label, crate::server::Btn::Secondary)
 }
 
 fn capital(s: &str) -> String {
