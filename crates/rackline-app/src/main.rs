@@ -1,5 +1,8 @@
 //! Rackline: a native, agentless VPS manager.
 
+// No console window behind the app in release builds on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod agent;
 mod agentcore;
 mod assets;

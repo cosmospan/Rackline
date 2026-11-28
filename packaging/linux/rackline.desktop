@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rackline
+GenericName=Server manager
+Comment=Native, agentless VPS manager. Security first.
+Exec=rackline
+Icon=rackline
+Terminal=false
+Categories=Development;Network;System;
+Keywords=ssh;server;vps;terminal;sftp;
+StartupWMClass=rackline

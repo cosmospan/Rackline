@@ -23,5 +23,29 @@ regex = "1"
 sha2 = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
 
+[build-dependencies]
+winresource = "0.1"
+
+[package.metadata.deb]
+name = "rackline"
+maintainer = "Rackline <https://github.com/cosmospan/Rackline>"
+section = "net"
+priority = "optional"
+extended-description = "A native, agentless VPS manager. Imports ~/.ssh/config, scans servers read-only over SSH, and hardens them with reversible changes."
+depends = "$auto"
+assets = [
+  ["target/release/rackline", "usr/bin/", "755"],
+  ["../../packaging/linux/rackline.desktop", "usr/share/applications/", "644"],
+  ["../../packaging/icons/linux/hicolor/16x16/apps/rackline.png", "usr/share/icons/hicolor/16x16/apps/", "644"],
+  ["../../packaging/icons/linux/hicolor/24x24/apps/rackline.png", "usr/share/icons/hicolor/24x24/apps/", "644"],
+  ["../../packaging/icons/linux/hicolor/32x32/apps/rackline.png", "usr/share/icons/hicolor/32x32/apps/", "644"],
+  ["../../packaging/icons/linux/hicolor/48x48/apps/rackline.png", "usr/share/icons/hicolor/48x48/apps/", "644"],
+  ["../../packaging/icons/linux/hicolor/64x64/apps/rackline.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
+  ["../../packaging/icons/linux/hicolor/128x128/apps/rackline.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+  ["../../packaging/icons/linux/hicolor/256x256/apps/rackline.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+  ["../../packaging/icons/linux/hicolor/512x512/apps/rackline.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+  ["../../packaging/icons/linux/hicolor/scalable/apps/rackline.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+]
+
 [lints]
 workspace = true

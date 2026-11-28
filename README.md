@@ -22,6 +22,7 @@
   <a href="#why-rackline">Why</a> ·
   <a href="#security-model">Security model</a> ·
   <a href="#status">Status</a> ·
+  <a href="#download">Download</a> ·
   <a href="#build-and-run">Build</a>
 </p>
 
@@ -131,6 +132,10 @@ Security is the first feature, not a settings page.
 | ✅ | Terminal tunnels (`ssh -L`, 127.0.0.1 only) and a local suggestion bar that types, never runs | `rackline-app`, `rackline-ssh` |
 | ✅ | Settings: themes, accent, schedule, terminal font, lock timer, shortcuts | `rackline-app` |
 
+## Download
+
+Get the latest build for macOS, Windows or Linux from [Releases](https://github.com/cosmospan/Rackline/releases/latest). The builds are not code-signed yet, so the first launch needs one extra click; the release notes say how.
+
 ## Build and run
 
 ```sh
@@ -159,7 +164,7 @@ crates/
   rackline-import   ~/.ssh/config and known_hosts
   rackline-ssh      agentless read-only probe over SSH (russh)
   rackline-app      the GPUI desktop app (binary: rackline)
-packaging/icons     .icns, .ico and the Linux hicolor set
+packaging/          icons, the macOS bundle, the Windows installer and the Linux .desktop file
 docs/               screens, brand and screenshots
 ```
 
