@@ -242,7 +242,8 @@ impl Rackline {
         // window - rail - rack sidebar - page padding - side panel and gap - body padding
         let w = f32::from(vp.width) - 64. - 273. - 52. - 238. - 38.;
         // window - title bar - page padding - hop strip and gap - tabs - body padding
-        let h = f32::from(vp.height) - 44. - 42. - 88. - 39. - 30.;
+        let bar = if self.hint_up { 78. } else { 0. };
+        let h = f32::from(vp.height) - 44. - 42. - 88. - 39. - 30. - bar;
         let cols = ((w / self.cell_w).floor() as usize).clamp(20, 400);
         let rows = ((h / tl).floor() as usize).clamp(5, 200);
         if (cols, rows) != self.term_size {
@@ -272,6 +273,19 @@ impl Rackline {
         let notice = self.link_notice();
         let sh = self.live.get(&ix).and_then(|l| l.shell.as_ref());
         let snap = sh.map(|s| s.model.snapshot(&pal));
+        let hint = snap.as_ref().and_then(|s| {
+            let screen = s
+                .lines
+                .iter()
+                .map(|l| l.iter().map(|r| r.text.as_str()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.term_hint(ix, &screen)
+        });
+        if hint.is_some() != self.hint_up {
+            self.hint_up = hint.is_some();
+            cx.notify();
+        }
         let ended = sh.and_then(|s| s.ended);
         let title = sh.and_then(|s| s.model.title.clone());
 
@@ -408,7 +422,8 @@ impl Rackline {
                 inset: false,
             }])
             .child(self.term_tabs(cols, rows, cx))
-            .child(body);
+            .child(body)
+            .when_some(hint, |d, h| d.child(self.hint_bar(ix, h, cx)));
 
         div()
             .flex_1()

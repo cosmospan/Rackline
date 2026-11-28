@@ -324,6 +324,49 @@ impl Connection {
         Ok(parse_probe(&self.run(PROBE).await?))
     }
 
+    /// Forward a port on this computer to `host:port` as seen from the
+    /// server (`ssh -L`). Listens on 127.0.0.1 only, never on the network.
+    /// `local` 0 picks a free port. Returns the port and the listener task;
+    /// abort the task to close the tunnel.
+    pub async fn forward_local(
+        self: &Arc<Self>,
+        local: u16,
+        host: String,
+        port: u16,
+    ) -> Result<(u16, tokio::task::JoinHandle<()>), SshError> {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", local)).await?;
+        let bound = listener.local_addr()?.port();
+        let me = self.clone();
+        let task = tokio::spawn(async move {
+            let mut conns = tokio::task::JoinSet::new();
+            loop {
+                let Ok((mut tcp, peer)) = listener.accept().await else {
+                    break;
+                };
+                let me = me.clone();
+                let host = host.clone();
+                conns.spawn(async move {
+                    let Ok(ch) = me
+                        .handle
+                        .channel_open_direct_tcpip(
+                            host,
+                            port as u32,
+                            "127.0.0.1",
+                            peer.port() as u32,
+                        )
+                        .await
+                    else {
+                        return;
+                    };
+                    let mut stream = ch.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+                });
+                while conns.try_join_next().is_some() {}
+            }
+        });
+        Ok((bound, task))
+    }
+
     pub async fn close(&self) {
         let _ = self
             .handle

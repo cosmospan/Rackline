@@ -174,6 +174,7 @@ impl Rackline {
         self.keys.clear();
         self.backups.clear();
         self.backups_at = None;
+        self.close_all_tunnels();
         if let Some(t) = self.agent.take().and_then(|r| r.task) {
             t.abort();
         }
@@ -359,6 +360,10 @@ impl Rackline {
                 .focus
                 .focus(window, cx),
             (FieldId::AgentAsk, FieldEvent::Submit) => self.agent_send(cx),
+            (FieldId::TunnelLocal, FieldEvent::Submit) => {
+                self.fields[&FieldId::TunnelRemote].focus.focus(window, cx)
+            }
+            (FieldId::TunnelRemote, FieldEvent::Submit) => self.open_tunnel(cx),
             (
                 FieldId::AgentEndpoint | FieldId::AgentModel | FieldId::AgentKey,
                 FieldEvent::Submit,

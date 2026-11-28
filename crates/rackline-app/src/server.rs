@@ -932,7 +932,7 @@ fn board_canvas(col1: Vec<Node>, col2: Vec<Node>, has_public: bool, dark: bool) 
 impl Rackline {
     /// The rack sidebar on every server screen: one 1U blade per server,
     /// grouped by environment.
-    pub fn rack_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn rack_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let dark = t.mode == Mode::Dark;
         let mut regions = std::collections::BTreeSet::new();
@@ -1011,7 +1011,7 @@ impl Rackline {
         }
 
         let used: u32 = self.fleet.iter().map(|u| u.height_u as u32).sum();
-        let agent = std::env::var_os("SSH_AUTH_SOCK").is_some();
+        let agent = std::env::var_os("SSH_AUTH_SOCK").is_some_and(|s| !s.is_empty());
 
         side_panel(&t)
             .child(
@@ -1139,6 +1139,7 @@ impl Rackline {
                     .child(list)
                     .when(self.screen == Screen::Terminal, |d| {
                         d.child(self.snippets(cx))
+                            .child(self.tunnels_section(window, cx))
                     })
                     .when(used < RACK_U, |d| {
                         d.child(
@@ -2617,7 +2618,7 @@ impl Rackline {
                         }),
                 )
         };
-        let agent = std::env::var_os("SSH_AUTH_SOCK").is_some();
+        let agent = std::env::var_os("SSH_AUTH_SOCK").is_some_and(|s| !s.is_empty());
         let who = title.unwrap_or_else(|| u.server.user.clone());
         glass(&t)
             .px(px(22.))

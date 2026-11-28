@@ -8,6 +8,7 @@ mod field;
 mod fleet;
 mod gate;
 mod harden;
+mod hints;
 mod keys;
 mod live;
 mod pins;
@@ -19,6 +20,7 @@ mod settings;
 mod store;
 mod term;
 mod theme;
+mod tunnels;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -105,6 +107,12 @@ pub struct Rackline {
     agent: Option<agent::AgentRun>,
     agent_setup: bool,
     agent_msg: Option<String>,
+    /// Open `ssh -L` tunnels, and suggestion-bar hints you dismissed.
+    tunnels: Vec<tunnels::Tunnel>,
+    tunnel_msg: Option<String>,
+    hint_dismissed: Vec<String>,
+    /// The suggestion bar was showing last frame; the terminal leaves room.
+    hint_up: bool,
 }
 
 const RAIL: &[&str] = &[
@@ -224,6 +232,10 @@ impl Rackline {
             agent: None,
             agent_setup: false,
             agent_msg: None,
+            tunnels: vec![],
+            tunnel_msg: None,
+            hint_dismissed: vec![],
+            hint_up: false,
         };
         Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
@@ -1394,7 +1406,7 @@ impl Rackline {
         };
         let sidebar: Option<AnyElement> = match self.screen {
             Screen::Dashboard | Screen::Terminal | Screen::Files => {
-                Some(self.rack_sidebar(cx).into_any_element())
+                Some(self.rack_sidebar(window, cx).into_any_element())
             }
             Screen::Security => Some(self.security_sidebar(cx)),
             Screen::Keys => Some(self.keys_sidebar(cx)),
