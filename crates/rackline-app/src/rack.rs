@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use rackline_core::Severity;
 
-use crate::fleet::Unit;
+use crate::fleet::{Scan, Unit};
 use crate::theme::{Theme, MONO};
 
 pub const UNIT_H: f32 = 52.0;
@@ -172,12 +172,39 @@ fn meter(t: &Theme, label: &'static str, v: Option<u8>) -> Div {
         )
 }
 
+/// Squeeze an error into the LCD's 22 upper-case characters.
+fn lcd_text(why: &str) -> String {
+    let w = why.to_lowercase();
+    let short = if w.contains("changed") {
+        "HOST KEY CHANGED"
+    } else if w.contains("known_hosts") {
+        "HOST KEY UNKNOWN"
+    } else if w.contains("authenticate") {
+        "KEY NOT ACCEPTED"
+    } else if w.contains("timed out") {
+        "TIMED OUT"
+    } else {
+        "CHECK FAILED"
+    };
+    short.to_string()
+}
+
 fn lcd(t: &Theme, u: &Unit) -> Div {
     let col = sev_color(t, u.status());
-    let (l1, l2) = match (u.assessment.findings.first(), u.assessment.findings.get(1)) {
-        (Some(a), Some(b)) => (a.lcd.clone(), b.lcd.clone()),
-        (Some(a), None) => (a.lcd.clone(), "1 ISSUE".to_string()),
+    let (l1, l2) = match (
+        &u.scan,
+        u.assessment.findings.first(),
+        u.assessment.findings.get(1),
+    ) {
+        (Scan::Pending, ..) => ("SCANNING…".to_string(), "READ-ONLY CHECK".to_string()),
+        (Scan::Failed(why), ..) => ("NO CONNECTION".to_string(), lcd_text(why)),
+        (_, Some(a), Some(b)) => (a.lcd.clone(), b.lcd.clone()),
+        (_, Some(a), None) => (a.lcd.clone(), "1 ISSUE".to_string()),
         _ => ("ALL GOOD".to_string(), "NOTHING TO FIX".to_string()),
+    };
+    let score = match u.scan {
+        Scan::Pending | Scan::Failed(_) => "--".to_string(),
+        _ => u.assessment.score.to_string(),
     };
     div()
         .flex_none()
@@ -204,7 +231,7 @@ fn lcd(t: &Theme, u: &Unit) -> Div {
             div()
                 .text_size(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(u.assessment.score.to_string()),
+                .child(score),
         )
         .child(
             div()

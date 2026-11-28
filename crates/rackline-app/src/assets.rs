@@ -35,6 +35,16 @@ icons!(
     "plug-zap",
     "shield-check",
     "arrow-down-wide-narrow",
+    "gauge",
+    "loader",
+    "shield-alert",
+    "laptop",
+    "fingerprint",
+    "folder",
+    "file-lock",
+    "file-text",
+    "check",
+    "triangle-alert",
 );
 
 pub const FONTS: &[&[u8]] = &[

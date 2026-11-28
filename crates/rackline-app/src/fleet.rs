@@ -1,7 +1,23 @@
-//! The fleet shown in the rack. Until a vault is unlocked this is a demo fleet,
+//! The fleet shown in the rack.
+//!
+//! Servers come from `~/.ssh/config` and are scanned over SSH when the app
+//! starts. With no config (or `RACKLINE_DEMO=1`) the rack shows a demo fleet,
 //! the same six servers as the design, assessed by `rackline-core`.
 
 use rackline_core::{assess, Assessment, Backups, Facts, Login, OpenPort, Server, Severity};
+
+/// Where a unit's numbers come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scan {
+    /// Made-up demo data.
+    Demo,
+    /// Imported, scan not finished yet.
+    Pending,
+    /// Facts came from a real read-only probe.
+    Done,
+    /// The scan failed; the message says why in plain words.
+    Failed(String),
+}
 
 pub struct Unit {
     pub server: Server,
@@ -9,12 +25,53 @@ pub struct Unit {
     pub assessment: Assessment,
     /// Rack units of height (1U or 2U).
     pub height_u: u8,
+    pub scan: Scan,
 }
 
 impl Unit {
     pub fn status(&self) -> Severity {
-        self.assessment.status()
+        match self.scan {
+            Scan::Failed(_) => Severity::Critical,
+            Scan::Pending => Severity::Info,
+            _ => self.assessment.status(),
+        }
     }
+
+    pub fn is_demo(&self) -> bool {
+        self.scan == Scan::Demo
+    }
+
+    /// Store a fresh probe result.
+    pub fn scanned(&mut self, facts: Facts) {
+        self.assessment = assess(&facts);
+        self.facts = facts;
+        self.scan = Scan::Done;
+    }
+}
+
+/// Servers from `~/.ssh/config`, in file order, or `None` when there are none
+/// (or the demo was asked for).
+pub fn from_ssh_config() -> Option<Vec<Unit>> {
+    if std::env::var("RACKLINE_DEMO").is_ok_and(|v| v == "1") {
+        return None;
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let text = std::fs::read_to_string(std::path::Path::new(&home).join(".ssh/config")).ok()?;
+    let units: Vec<Unit> = rackline_import::parse_ssh_config(&text)
+        .into_iter()
+        .filter(|c| c.selected)
+        .map(|c| Unit {
+            server: c.server,
+            facts: Facts::default(),
+            assessment: Assessment {
+                score: 0,
+                findings: vec![],
+            },
+            height_u: 1,
+            scan: Scan::Pending,
+        })
+        .collect();
+    (!units.is_empty()).then_some(units)
 }
 
 fn port(p: u16, public: bool) -> OpenPort {
@@ -47,6 +104,7 @@ fn unit(name: &str, host: &str, label: &str, prod: bool, height_u: u8, facts: Fa
         facts,
         assessment,
         height_u,
+        scan: Scan::Demo,
     }
 }
 

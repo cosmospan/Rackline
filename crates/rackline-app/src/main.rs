@@ -2,10 +2,14 @@
 
 mod assets;
 mod fleet;
+mod live;
 mod rack;
+mod screens;
+mod term;
 mod theme;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -15,11 +19,26 @@ use fleet::Unit;
 use rack::{blank_panel, faceplate, led, rail, sev_color, UNIT_H};
 use theme::{Mode, Theme, MONO, SANS};
 
-struct Rackline {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Screen {
+    Rack,
+    Dashboard,
+    Terminal,
+    Files,
+}
+
+pub struct Rackline {
     theme: Theme,
     fleet: Vec<Unit>,
     selected: usize,
-    nav: usize,
+    screen: Screen,
+    live: HashMap<usize, live::Live>,
+    known: Vec<rackline_import::KnownHost>,
+    term_focus: FocusHandle,
+    /// Columns and rows that fit the terminal panel.
+    term_size: (usize, usize),
+    /// Width of one terminal cell, measured from the font.
+    cell_w: f32,
 }
 
 const RAIL: &[&str] = &[
@@ -32,7 +51,7 @@ const RAIL: &[&str] = &[
     "scroll-text",
 ];
 
-fn icon(name: &str, size: f32, color: Hsla) -> Svg {
+pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
         .size(px(size))
@@ -40,19 +59,53 @@ fn icon(name: &str, size: f32, color: Hsla) -> Svg {
 }
 
 impl Rackline {
-    fn new() -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
         let mode = std::env::var("RACKLINE_THEME").ok();
         let theme = if mode.as_deref() == Some("light") {
             Theme::light()
         } else {
             Theme::dark()
         };
-        Self {
+        let mut this = Self {
             theme,
-            fleet: fleet::demo(),
+            fleet: fleet::from_ssh_config().unwrap_or_else(fleet::demo),
             selected: 0,
-            nav: 0,
+            screen: Screen::Rack,
+            live: HashMap::new(),
+            known: live::known_hosts(),
+            term_focus: cx.focus_handle(),
+            term_size: (100, 30),
+            cell_w: 0.,
+        };
+        // Scan every real server once, read-only, in the background.
+        for ix in 0..this.fleet.len() {
+            this.ensure_live(ix, cx);
         }
+        if let Ok(s) = std::env::var("RACKLINE_SCREEN") {
+            this.screen = match s.as_str() {
+                "dashboard" => Screen::Dashboard,
+                "terminal" => Screen::Terminal,
+                "files" => Screen::Files,
+                _ => Screen::Rack,
+            };
+        }
+        this
+    }
+
+    /// Switch screens, opening what the new screen needs.
+    pub fn go(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        self.screen = screen;
+        let ix = self.selected;
+        match screen {
+            Screen::Terminal => {
+                self.open_shell(ix, cx);
+                self.term_focus.focus(window, cx);
+            }
+            Screen::Files => self.open_files(ix, cx),
+            Screen::Dashboard => self.ensure_live(ix, cx),
+            Screen::Rack => {}
+        }
+        cx.notify();
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -191,7 +244,14 @@ impl Rackline {
             .border_r_1()
             .border_color(t.glass_line)
             .children(RAIL.iter().enumerate().map(|(i, name)| {
-                let on = i == self.nav;
+                let target = match i {
+                    0 => Some(Screen::Rack),
+                    1 => Some(Screen::Terminal),
+                    2 => Some(Screen::Files),
+                    _ => None,
+                };
+                let on =
+                    target == Some(self.screen) || (i == 0 && self.screen == Screen::Dashboard);
                 let alert = *name == "shield-half";
                 div()
                     .id(SharedString::from(format!("nav-{i}")))
@@ -227,9 +287,10 @@ impl Rackline {
                                 .bg(t.danger),
                         )
                     })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.nav = i;
-                        cx.notify();
+                    .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
+                        if let Some(s) = target {
+                            this.go(s, w, cx);
+                        }
                     }))
             }))
     }
@@ -379,8 +440,11 @@ impl Rackline {
                     .child(div().flex_1().min_w_0().child(faceplate(&t, unit, pulled)))
                     .child(rail(&t, h + 6., None))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, w, cx| {
                         this.selected = i;
+                        if ev.click_count() >= 2 {
+                            this.go(Screen::Dashboard, w, cx);
+                        }
                         cx.notify();
                     }))
                     .into_any_element(),
@@ -543,7 +607,7 @@ impl Rackline {
             )
     }
 
-    fn inspector(&self) -> impl IntoElement {
+    fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let u = &self.fleet[self.selected];
         let col = sev_color(&t, u.status());
@@ -555,9 +619,20 @@ impl Rackline {
                 .justify_between()
                 .border_t_1()
                 .border_color(t.glass_line)
-                .child(div().text_size(px(12.)).text_color(t.muted).child(k))
+                .gap(px(12.))
                 .child(
                     div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(t.muted)
+                        .child(k),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .font_family(MONO)
                         .text_size(px(11.5))
                         .text_color(c)
@@ -651,7 +726,7 @@ impl Rackline {
                     .border_color(col.opacity(0.35))
                     .child(div().text_size(px(9.5)).text_color(col).child(format!(
                         "PULLED OUT · {}",
-                        u.server.label.clone().unwrap_or_default()
+                        u.server.label.clone().unwrap_or_else(|| u.server.host.clone())
                     )))
                     .child(
                         div()
@@ -679,14 +754,27 @@ impl Rackline {
                     )
                     .child(kv(
                         "Worst problem",
-                        u.assessment
-                            .worst()
-                            .map(|f| f.detail.clone())
-                            .unwrap_or("Nothing to fix".into()),
+                        match &u.scan {
+                            fleet::Scan::Pending => "scanning…".into(),
+                            fleet::Scan::Failed(_) => "could not connect".into(),
+                            _ => u
+                                .assessment
+                                .worst()
+                                .map(|f| f.detail.clone())
+                                .unwrap_or("Nothing to fix".into()),
+                        },
                         col,
                     ))
                     .child(kv("TLS cert", cert.0, cert.1))
-                    .child(kv("Open to internet", ports.join(", "), t.muted))
+                    .child(kv(
+                        "Open to internet",
+                        if ports.is_empty() {
+                            "none".into()
+                        } else {
+                            ports.join(", ")
+                        },
+                        t.muted,
+                    ))
                     .child(kv("Backups", backups.0, backups.1))
                     .child(kv(
                         "Updates",
@@ -705,6 +793,7 @@ impl Rackline {
                             .pb(px(6.))
                             .child(
                                 div()
+                                    .id("open-server")
                                     .h(px(28.))
                                     .px(px(12.))
                                     .rounded(px(7.))
@@ -715,17 +804,27 @@ impl Rackline {
                                     .items_center()
                                     .text_size(px(12.))
                                     .text_color(t.ink)
-                                    .child("Open server"),
+                                    .cursor_pointer()
+                                    .child("Open server")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                                        this.go(Screen::Dashboard, w, cx)
+                                    })),
                             )
                             .child(
                                 div()
+                                    .id("open-terminal")
                                     .h(px(28.))
                                     .px(px(12.))
                                     .flex()
                                     .items_center()
                                     .text_size(px(12.))
                                     .text_color(t.muted)
-                                    .child("Terminal"),
+                                    .cursor_pointer()
+                                    .hover(|d| d.text_color(t.ink))
+                                    .child("Terminal")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                                        this.go(Screen::Terminal, w, cx)
+                                    })),
                             ),
                     ),
             )
@@ -751,8 +850,27 @@ impl Rackline {
 }
 
 impl Render for Rackline {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        let page: AnyElement = match self.screen {
+            Screen::Rack => div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(self.header())
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(20.))
+                        .items_start()
+                        .child(self.cabinet(cx))
+                        .child(self.inspector(cx)),
+                )
+                .into_any_element(),
+            Screen::Dashboard => self.dashboard(cx).into_any_element(),
+            Screen::Terminal => self.terminal(window, cx).into_any_element(),
+            Screen::Files => self.files_screen(cx).into_any_element(),
+        };
         div()
             .size_full()
             .flex()
@@ -771,16 +889,7 @@ impl Render for Rackline {
                         .pb(px(18.))
                         .flex()
                         .flex_col()
-                        .gap(px(14.))
-                        .child(self.header())
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(20.))
-                                .items_start()
-                                .child(self.cabinet(cx))
-                                .child(self.inspector()),
-                        ),
+                        .child(page),
                 ),
             )
     }
@@ -806,7 +915,6 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Rackline::new()))
-                .expect("open window");
+            gpui_kit::open_window(options, cx, |_, cx| cx.new(Rackline::new)).expect("open window");
         });
 }

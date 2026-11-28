@@ -115,7 +115,10 @@ Security is the first feature, not a settings page.
 | ✅ | ssh-agent and IdentityFile auth | `rackline-ssh` |
 | ✅ | `~/.ssh/config` and `known_hosts` import with OpenSSH semantics | `rackline-import` |
 | ✅ | Encrypted local vault | `rackline-vault` |
-| 🛠 | Terminal and SFTP | next |
+| ✅ | Real servers from `~/.ssh/config` scanned live, with refusals shown on the rack | `rackline-app` |
+| ✅ | Server dashboard with live CPU, memory, disk and network, plus findings worst first | `rackline-app`, `rackline-ssh` |
+| ✅ | Terminal: xterm-256color PTY, alt screen (vim, top), scrollback, bracketed paste, resize | `rackline-app`, `rackline-ssh` |
+| ✅ | SFTP browser: hostile names refused, owner-only downloads, no silent overwrites, secrets flagged | `rackline-ssh` |
 | 🛠 | Set the pins, with 60 s auto-undo | next |
 | 🗺 | Backups audit, key revocation, audit log, AI seat | planned |
 

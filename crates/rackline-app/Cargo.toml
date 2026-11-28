@@ -6,9 +6,13 @@ license.workspace = true
 description = "Native, agentless VPS manager. Security first."
 
 [dependencies]
+alacritty_terminal = "0.26"
 gpui-kit = "0.11"
 anyhow.workspace = true
 rackline-core.workspace = true
+rackline-import.workspace = true
+rackline-ssh.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
