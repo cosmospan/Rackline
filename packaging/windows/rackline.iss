@@ -1,7 +1,13 @@
 ; Inno Setup script. Built by .github/workflows/release.yml:
-;   iscc /DAppVersion=0.1.0 /DSourceExe=path\to\rackline.exe packaging\windows\rackline.iss
+;   iscc /DAppVersion=0.1.0 /DSourceExe=path\to\rackline.exe /DArch=x64 /DArchAllowed=x64compatible packaging\windows\rackline.iss
 #ifndef AppVersion
   #define AppVersion "0.0.0"
+#endif
+#ifndef Arch
+  #define Arch "x64"
+#endif
+#ifndef ArchAllowed
+  #define ArchAllowed "x64compatible"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\..\target\release\rackline.exe"
@@ -19,15 +25,15 @@ DisableProgramGroupPage=yes
 ; Installs for the current user, no admin prompt.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-OutputBaseFilename=Rackline-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=Rackline-{#AppVersion}-windows-{#Arch}-setup
 SetupIconFile=..\icons\Rackline.ico
 UninstallDisplayIcon={app}\rackline.exe
 LicenseFile=..\..\LICENSE
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#ArchAllowed}
+ArchitecturesInstallIn64BitMode={#ArchAllowed}
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion

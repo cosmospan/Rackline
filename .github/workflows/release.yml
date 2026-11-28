@@ -33,30 +33,43 @@ jobs:
         run: |
           cargo build --release --locked -p rackline --target aarch64-apple-darwin
           cargo build --release --locked -p rackline --target x86_64-apple-darwin
-      - name: Bundle Rackline.app and the disk image
+      - name: Bundle Rackline.app and the disk images
         run: |
           set -euo pipefail
           TAG="${{ inputs.tag || github.ref_name }}"
           VERSION="${TAG#v}"
-          APP=dist/Rackline.app
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          lipo -create -output "$APP/Contents/MacOS/rackline" \
-            target/aarch64-apple-darwin/release/rackline \
-            target/x86_64-apple-darwin/release/rackline
-          sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
-          cp packaging/icons/Rackline.icns "$APP/Contents/Resources/Rackline.icns"
-          # Ad-hoc signature: required for Apple silicon. Not a Developer ID.
-          codesign --force --deep --sign - "$APP"
-          mkdir -p dist/dmg && cp -R "$APP" dist/dmg/ && ln -s /Applications dist/dmg/Applications
-          hdiutil create -volname Rackline -srcfolder dist/dmg -ov -format UDZO \
-            "dist/Rackline-$VERSION-macos-universal.dmg"
+          # One disk image per Mac: Apple silicon, Intel, and one that runs on both.
+          for ARCH in apple-silicon intel universal; do
+            W="dist/work-$ARCH"
+            APP="$W/Rackline.app"
+            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+            case "$ARCH" in
+              apple-silicon) cp target/aarch64-apple-darwin/release/rackline "$APP/Contents/MacOS/rackline" ;;
+              intel) cp target/x86_64-apple-darwin/release/rackline "$APP/Contents/MacOS/rackline" ;;
+              universal) lipo -create -output "$APP/Contents/MacOS/rackline" \
+                  target/aarch64-apple-darwin/release/rackline \
+                  target/x86_64-apple-darwin/release/rackline ;;
+            esac
+            sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+            cp packaging/icons/Rackline.icns "$APP/Contents/Resources/Rackline.icns"
+            # Ad-hoc signature: required for Apple silicon. Not a Developer ID.
+            codesign --force --deep --sign - "$APP"
+            ln -s /Applications "$W/Applications"
+            hdiutil create -volname Rackline -srcfolder "$W" -ov -format UDZO \
+              "dist/Rackline-$VERSION-macos-$ARCH.dmg"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: macos
           path: dist/*.dmg
 
   windows:
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - { runner: windows-latest, arch: x64, allowed: x64compatible }
+          - { runner: windows-11-arm, arch: arm64, allowed: arm64 }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -67,19 +80,30 @@ jobs:
         run: |
           $tag = "${{ inputs.tag || github.ref_name }}"
           $version = $tag.TrimStart('v')
+          $arch = "${{ matrix.arch }}"
           $exe = (Resolve-Path target\release\rackline.exe).Path
           New-Item -ItemType Directory -Force dist | Out-Null
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe" "/DAppVersion=$version" "/DSourceExe=$exe" "/O$((Resolve-Path dist).Path)" packaging\windows\rackline.iss
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Installing Inno Setup failed" }
+          }
+          & $iscc "/DAppVersion=$version" "/DSourceExe=$exe" "/DArch=$arch" "/DArchAllowed=${{ matrix.allowed }}" "/O$((Resolve-Path dist).Path)" packaging\windows\rackline.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-          Compress-Archive -Path $exe, LICENSE, README.md -DestinationPath "dist\Rackline-$version-windows-x64-portable.zip"
+          Compress-Archive -Path $exe, LICENSE, README.md -DestinationPath "dist\Rackline-$version-windows-$arch-portable.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
+          name: windows-${{ matrix.arch }}
           path: dist/*
 
   linux:
-    # The oldest supported runner, so the binary runs on older glibc too.
-    runs-on: ubuntu-22.04
+    # The oldest supported runners, so the binary runs on older glibc too.
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, arch: x86_64, deb: amd64 }
+          - { runner: ubuntu-22.04-arm, arch: aarch64, deb: arm64 }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -94,8 +118,8 @@ jobs:
           VERSION="${TAG#v}"
           cargo install cargo-deb --locked --version 2.12.1
           mkdir -p dist
-          cargo deb -p rackline --no-build --deb-version "$VERSION" -o "dist/rackline_${VERSION}_amd64.deb"
-          T="rackline-$VERSION-linux-x86_64"
+          cargo deb -p rackline --no-build --deb-version "$VERSION" -o "dist/rackline_${VERSION}_${{ matrix.deb }}.deb"
+          T="rackline-$VERSION-linux-${{ matrix.arch }}"
           mkdir -p "$T/share/applications" "$T/share/icons"
           install -Dm755 target/release/rackline "$T/bin/rackline"
           cp packaging/linux/rackline.desktop "$T/share/applications/"
@@ -104,7 +128,7 @@ jobs:
           tar -czf "dist/$T.tar.gz" "$T"
       - uses: actions/upload-artifact@v4
         with:
-          name: linux
+          name: linux-${{ matrix.arch }}
           path: dist/*
 
   release:
