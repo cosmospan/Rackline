@@ -1,5 +1,7 @@
 //! Rackline: a native, agentless VPS manager.
 
+mod agent;
+mod agentcore;
 mod assets;
 mod backups;
 mod field;
@@ -99,6 +101,10 @@ pub struct Rackline {
     settings_tab: settings::SettingsTab,
     pw_msg: Option<(bool, String)>,
     pw_busy: bool,
+    /// The AI agent seat, its setup form and the form's message.
+    agent: Option<agent::AgentRun>,
+    agent_setup: bool,
+    agent_msg: Option<String>,
 }
 
 const RAIL: &[&str] = &[
@@ -167,6 +173,7 @@ impl Rackline {
             ),
             (F::AgentKey, "API key", true),
             (F::AgentModel, "Model name", false),
+            (F::AgentEndpoint, "https://…", false),
             (F::AddHost, "203.0.113.42", false),
             (F::AddUser, "root", false),
             (F::AddName, "new-server", false),
@@ -214,6 +221,9 @@ impl Rackline {
             settings_tab: Default::default(),
             pw_msg: None,
             pw_busy: false,
+            agent: None,
+            agent_setup: false,
+            agent_msg: None,
         };
         Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
@@ -1327,6 +1337,12 @@ impl Render for Rackline {
                     return;
                 }
                 // Escape closes the command preview wherever focus is.
+                if ev.keystroke.key == "escape" && this.screen == Screen::Agent && this.agent_busy()
+                {
+                    this.agent_stop(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && this.preview.is_some() {
                     this.preview = None;
                     cx.stop_propagation();
@@ -1374,7 +1390,7 @@ impl Rackline {
             Screen::Keys => self.keys_screen(cx),
             Screen::Backups => self.backups_screen(cx),
             Screen::Settings => self.settings_screen(window, cx),
-            other => self.todo_screen(other),
+            Screen::Agent => self.agent_screen(window, cx),
         };
         let sidebar: Option<AnyElement> = match self.screen {
             Screen::Dashboard | Screen::Terminal | Screen::Files => {
@@ -1383,6 +1399,7 @@ impl Rackline {
             Screen::Security => Some(self.security_sidebar(cx)),
             Screen::Keys => Some(self.keys_sidebar(cx)),
             Screen::Settings => Some(self.settings_sidebar(cx)),
+            Screen::Agent => Some(self.agent_sidebar(window, cx)),
             _ => None,
         };
         let with_sidebar = self.screen != Screen::Rack;
@@ -1519,13 +1536,6 @@ impl Rackline {
             None if self.fleet.is_empty() => format!("EMPTY RACK · {tail}"),
             None => format!("CHECKING OVER SSH · {tail}"),
         }
-    }
-
-    fn todo_screen(&self, s: Screen) -> AnyElement {
-        div()
-            .text_color(self.theme.muted)
-            .child(format!("{s:?}"))
-            .into_any_element()
     }
 }
 

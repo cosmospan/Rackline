@@ -27,6 +27,8 @@ pub struct VaultData {
     pub changes: Vec<Change>,
     /// Restore checks run from the Backups screen, newest last.
     pub drills: Vec<Drill>,
+    /// The AI agent's audit log: prompts, plans, commands and output.
+    pub audit: Vec<crate::agentcore::AuditEntry>,
 }
 
 /// A restore check: the latest dump of a dataset was read back.

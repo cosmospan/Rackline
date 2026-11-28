@@ -174,6 +174,9 @@ impl Rackline {
         self.keys.clear();
         self.backups.clear();
         self.backups_at = None;
+        if let Some(t) = self.agent.take().and_then(|r| r.task) {
+            t.abort();
+        }
         self.revoked.clear();
         self.selected = 0;
         self.screen = Screen::Rack;
@@ -355,6 +358,11 @@ impl Rackline {
             (FieldId::NewPassword, FieldEvent::Submit) => self.fields[&FieldId::ConfirmPassword]
                 .focus
                 .focus(window, cx),
+            (FieldId::AgentAsk, FieldEvent::Submit) => self.agent_send(cx),
+            (
+                FieldId::AgentEndpoint | FieldId::AgentModel | FieldId::AgentKey,
+                FieldEvent::Submit,
+            ) => self.agent_save_setup(cx),
             (FieldId::OldPassword, FieldEvent::Submit) => {
                 self.fields[&FieldId::NewPassword].focus.focus(window, cx)
             }
