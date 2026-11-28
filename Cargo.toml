@@ -10,10 +10,10 @@ repository = "https://github.com/cosmospan/Rackline"
 rust-version = "1.85"
 
 [workspace.dependencies]
-rackline-core = { path = "crates/rackline-core" }
-rackline-vault = { path = "crates/rackline-vault" }
-rackline-import = { path = "crates/rackline-import" }
-rackline-ssh = { path = "crates/rackline-ssh" }
+rackline-core = { path = "crates/rackline-core", version = "0.1.0" }
+rackline-vault = { path = "crates/rackline-vault", version = "0.1.0" }
+rackline-import = { path = "crates/rackline-import", version = "0.1.0" }
+rackline-ssh = { path = "crates/rackline-ssh", version = "0.1.0" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
