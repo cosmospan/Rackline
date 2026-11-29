@@ -1073,9 +1073,15 @@ impl Rackline {
             .into_any_element()
     }
 
+    /// The setup page shows instead of the seat: nothing is set up yet, or
+    /// you asked to change it.
+    pub fn agent_in_setup(&self) -> bool {
+        self.agent_setup || (self.agent.is_none() && !self.agent_ready())
+    }
+
     pub fn agent_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.ensure_agent();
-        if self.agent_setup || (self.agent.is_none() && !self.agent_ready()) {
+        if self.agent_in_setup() {
             if !self.agent_setup && self.fields[&FieldId::AgentEndpoint].as_str().is_empty() {
                 let a = self.agent_settings().clone();
                 if let Some(f) = self.fields.get_mut(&FieldId::AgentEndpoint) {
@@ -1745,61 +1751,72 @@ impl Rackline {
             };
             div()
                 .id(p.id)
-                .w(px(170.))
-                .flex_none()
-                .p(px(12.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(if on {
-                    t.accent.opacity(0.8)
-                } else {
-                    t.glass_line
-                })
+                .relative()
+                .h(px(46.))
+                .px(px(10.))
+                .rounded(px(8.))
                 .bg(if on {
-                    t.accent.opacity(if dark { 0.10 } else { 0.08 })
-                } else if dark {
-                    hsla(0., 0., 1., 0.02)
+                    t.accent.opacity(if dark { 0.12 } else { 0.10 })
                 } else {
-                    hsla(0., 0., 1., 0.7)
+                    hsla(0., 0., 0., 0.)
                 })
-                .hover(|d| d.border_color(t.accent.opacity(0.5)))
+                .hover(|d| d.bg(t.accent.opacity(if dark { 0.07 } else { 0.06 })))
                 .cursor_pointer()
                 .flex()
-                .flex_col()
-                .gap(px(6.))
+                .items_center()
+                .gap(px(10.))
+                .when(on, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(10.))
+                            .bottom(px(10.))
+                            .w(px(3.))
+                            .rounded(px(2.))
+                            .bg(t.accent),
+                    )
+                })
                 .child(
                     div()
+                        .size(px(28.))
+                        .flex_none()
+                        .rounded(px(7.))
+                        .border_1()
+                        .border_color(if on {
+                            t.accent.opacity(0.5)
+                        } else {
+                            t.glass_line
+                        })
                         .flex()
                         .items_center()
-                        .gap(px(7.))
-                        .child(icon(p.icon, 14., if on { t.accent } else { t.muted }).flex_none())
+                        .justify_center()
+                        .child(icon(p.icon, 14., if on { t.accent } else { t.muted }).flex_none()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
                         .child(
                             div()
+                                .truncate()
                                 .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(t.ink)
                                 .child(p.title),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_size(px(10.5))
+                                .text_color(if dot == t.faint { t.faint } else { t.muted })
+                                .child(div().size(px(6.)).flex_none().rounded_full().bg(dot))
+                                .child(div().truncate().child(status)),
                         ),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .line_height(px(15.))
-                        .text_color(t.muted)
-                        .whitespace_normal()
-                        .child(p.sub),
-                )
-                .child(
-                    div()
-                        .mt(px(2.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .font_family(MONO)
-                        .text_size(px(10.))
-                        .text_color(if dot == t.faint { t.faint } else { t.ink })
-                        .child(div().size(px(6.)).rounded_full().bg(dot))
-                        .child(status),
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     let saved = this.agent_settings().clone();
@@ -1828,11 +1845,53 @@ impl Rackline {
                     cx.notify();
                 }))
         };
-        let cards: Vec<_> = PROVIDERS
-            .iter()
-            .enumerate()
-            .map(|(i, p)| card(i, p, cx))
-            .collect();
+        let find = self.fields[&FieldId::AgentFind]
+            .as_str()
+            .trim()
+            .to_lowercase();
+        let mut list = div().flex().flex_col().gap(px(2.));
+        let mut shown = 0;
+        for (group, kinds) in GROUPS {
+            let rows: Vec<_> = PROVIDERS
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| kinds(p.kind))
+                .filter(|(_, p)| {
+                    find.is_empty()
+                        || p.title.to_lowercase().contains(&find)
+                        || p.sub.to_lowercase().contains(&find)
+                        || p.search.contains(&find)
+                })
+                .map(|(i, p)| card(i, p, cx))
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            shown += rows.len();
+            list = list
+                .child(
+                    div()
+                        .px(px(10.))
+                        .pt(px(10.))
+                        .pb(px(4.))
+                        .font_family(MONO)
+                        .text_size(px(9.5))
+                        .text_color(t.faint)
+                        .child(group),
+                )
+                .children(rows);
+        }
+        if shown == 0 {
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(14.))
+                    .text_size(px(12.))
+                    .text_color(t.muted)
+                    .whitespace_normal()
+                    .child("Nothing matches. Other endpoint takes any OpenAI-compatible URL."),
+            );
+        }
 
         // ---- what the picked provider needs
         let key_hint = if a.api_key.is_empty() {
@@ -2035,44 +2094,83 @@ impl Rackline {
                     .line_height(px(46.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(t.ink)
-                    .child("Choose the AI that helps you."),
+                    .child(if enabled { "Change the agent's AI" } else { "Add an agent" }),
             )
             .child(div().max_w(px(720.)).text_size(px(13.)).line_height(px(19.)).text_color(t.muted).whitespace_normal().child(
-                "Use a subscription you already pay for, an API key, or a model on this computer. Rackline has no AI or account of its own. The agent sees one server at a time and only suggests steps; every command goes past your rules first.",
+                "Connect an AI to plan fixes on your servers. Use a subscription you already pay for, an API key, or a model on this computer. It only suggests steps; every command goes past your rules, and anything that changes a server waits for your yes.",
             ))
             .child(
                 glass(&t)
-                    .max_w(px(760.))
-                    .p(px(20.))
+                    .max_w(px(920.))
+                    .flex_none()
                     .flex()
-                    .flex_col()
-                    .gap(px(18.))
+                    .overflow_hidden()
                     .child(
                         div()
+                            .w(px(270.))
+                            .flex_none()
+                            .p(px(10.))
+                            .border_r_1()
+                            .border_color(t.glass_line)
                             .flex()
-                            .items_center()
-                            .child(div().flex_1().text_size(px(12.)).text_color(t.muted).child("1 · Pick a provider"))
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                self.input(FieldId::AgentFind, true, 12.5, window, cx)
+                                    .flex_none()
+                                    .h(px(34.))
+                                    .px(px(10.))
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(if self.focused(FieldId::AgentFind, window) {
+                                        t.accent.opacity(0.7)
+                                    } else {
+                                        t.glass_line
+                                    })
+                                    .bg(if dark { hsla(0., 0., 0., 0.3) } else { hsla(0., 0., 1., 0.8) })
+                                    .flex()
+                                    .items_center(),
+                            )
+                            .child(list)
                             .child(
                                 div()
                                     .id("agent-rescan")
+                                    .mt(px(6.))
+                                    .px(px(10.))
+                                    .py(px(6.))
                                     .flex()
                                     .items_center()
-                                    .gap(px(5.))
+                                    .gap(px(6.))
                                     .text_size(px(11.))
                                     .text_color(t.muted)
                                     .cursor_pointer()
                                     .hover(|d| d.text_color(t.ink))
                                     .child(icon("refresh-cw", 11., t.muted))
-                                    .child("Check again")
+                                    .child("Check this computer again")
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.agent_clis = None;
                                         cx.notify();
                                     })),
                             ),
                     )
-                    .child(div().flex().flex_wrap().gap(px(10.)).children(cards))
-                    .child(div().h(px(1.)).bg(t.glass_line))
-                    .child(div().text_size(px(12.)).text_color(t.muted).child("2 · Set it up"))
+                    .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .p(px(22.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.ink)
+                            .child(match picked {
+                                Some(i) => format!("Set up {}", PROVIDERS[i].title),
+                                None => "Pick a provider on the left".to_string(),
+                            }),
+                    )
                     .child(details)
                     .when_some(test, |d, r| {
                         let (ok, text) = match r {
@@ -2139,6 +2237,7 @@ impl Rackline {
                                     this.agent_save_setup(cx)
                                 })),
                             ),
+                    ),
                     ),
             )
             .into_any_element()
@@ -2247,8 +2346,20 @@ enum PKind {
     Other,
 }
 
+type KindFilter = fn(PKind) -> bool;
+
+const GROUPS: [(&str, KindFilter); 3] = [
+    ("USE A SUBSCRIPTION", |k| matches!(k, PKind::Cli(_))),
+    ("PAY PER USE WITH AN API KEY", |k| matches!(k, PKind::Key)),
+    ("YOUR OWN MODEL", |k| {
+        matches!(k, PKind::Local | PKind::Other)
+    }),
+];
+
 struct Provider {
     id: &'static str,
+    /// Extra words the search box matches, lower case.
+    search: &'static str,
     icon: &'static str,
     title: &'static str,
     sub: &'static str,
@@ -2262,6 +2373,7 @@ struct Provider {
 const PROVIDERS: &[Provider] = &[
     Provider {
         id: "p-claude",
+        search: "anthropic claude code pro max",
         icon: "sparkles",
         title: "Claude subscription",
         sub: "Pro or Max, through Claude Code",
@@ -2273,6 +2385,7 @@ const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "p-chatgpt",
+        search: "openai codex chatgpt plus pro",
         icon: "bot",
         title: "ChatGPT subscription",
         sub: "Plus, Pro or Business, through Codex CLI",
@@ -2284,6 +2397,7 @@ const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "p-anthropic",
+        search: "claude anthropic console",
         icon: "key",
         title: "Anthropic API",
         sub: "Pay per use with an API key",
@@ -2295,6 +2409,7 @@ const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "p-openai",
+        search: "gpt openai platform",
         icon: "key",
         title: "OpenAI API",
         sub: "Pay per use with an API key",
@@ -2306,6 +2421,7 @@ const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "p-gemini",
+        search: "google gemini ai studio",
         icon: "key",
         title: "Gemini API",
         sub: "Key from Google AI Studio",
@@ -2317,6 +2433,7 @@ const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "p-openrouter",
+        search: "openrouter llama mistral deepseek qwen",
         icon: "network",
         title: "OpenRouter",
         sub: "Many models with one key",
@@ -2328,6 +2445,7 @@ const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "p-ollama",
+        search: "ollama local llama offline lm",
         icon: "laptop",
         title: "Ollama",
         sub: "Free, runs on this computer",
@@ -2339,6 +2457,7 @@ const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "p-other",
+        search: "lm studio vllm litellm gateway azure custom",
         icon: "link-2",
         title: "Other endpoint",
         sub: "Any OpenAI-compatible URL",

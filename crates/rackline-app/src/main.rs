@@ -198,6 +198,7 @@ impl Rackline {
             (F::AgentKey, "API key", true),
             (F::AgentModel, "Model name", false),
             (F::AgentEndpoint, "https://…", false),
+            (F::AgentFind, "Search providers", false),
             (F::AddHost, "203.0.113.42", false),
             (F::AddUser, "root", false),
             (F::AddName, "new-server", false),
@@ -1430,6 +1431,8 @@ impl Rackline {
             Screen::Security => Some(self.security_sidebar(cx)),
             Screen::Keys => Some(self.keys_sidebar(cx)),
             Screen::Settings => Some(self.settings_sidebar(cx)),
+            // Until an agent is set up there is nothing to chat with.
+            Screen::Agent if self.agent_in_setup() => None,
             Screen::Agent => Some(self.agent_sidebar(window, cx)),
             _ => None,
         };

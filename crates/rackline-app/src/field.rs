@@ -20,6 +20,7 @@ pub enum FieldId {
     AgentKey,
     AgentModel,
     AgentEndpoint,
+    AgentFind,
     AddHost,
     AddUser,
     AddName,
