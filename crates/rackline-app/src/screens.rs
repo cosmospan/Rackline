@@ -256,6 +256,8 @@ impl Rackline {
             .cloned()
             .or_else(|| u.server.identity_file.clone())
             .unwrap_or_else(|| "~/.ssh/id_ed25519".into());
+        let found = local_keys();
+        let typed = self.fields[&FieldId::AuthKey].as_str().trim().to_string();
         let labelled = |id: FieldId, label: String, cx: &mut Context<Self>| {
             let on = self.focused(id, window);
             div()
@@ -409,11 +411,32 @@ impl Rackline {
                         cx,
                     )))
                     .when(!pw, |d| {
-                        d.child(labelled(
-                            FieldId::AuthKey,
-                            format!("Key file (empty: {key_hint})"),
-                            cx,
-                        ))
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_end()
+                                .gap(px(6.))
+                                .child(labelled(
+                                    FieldId::AuthKey,
+                                    format!("Key file (type a path, or browse)"),
+                                    cx,
+                                ))
+                                .child(
+                                    crate::server::btn(
+                                        &t,
+                                        "auth-browse",
+                                        "Browse…",
+                                        crate::server::Btn::Secondary,
+                                    )
+                                    .h(px(34.))
+                                    .flex_none()
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _, cx| this.pick_key_file(cx),
+                                    )),
+                                ),
+                        )
                         .child(labelled(
                             FieldId::AuthPassphrase,
                             "Passphrase".into(),
@@ -424,6 +447,51 @@ impl Rackline {
                         d.child(labelled(FieldId::AuthPassword, "Password".into(), cx))
                     }),
             )
+            .when(!pw && !found.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(t.muted)
+                                .mr(px(2.))
+                                .child("Keys on this computer:"),
+                        )
+                        .children(found.iter().enumerate().map(|(i, k)| {
+                            let on = typed == *k;
+                            let k2 = k.clone();
+                            div()
+                                .id(("auth-found", i))
+                                .h(px(24.))
+                                .px(px(9.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(if on {
+                                    t.accent.opacity(0.7)
+                                } else {
+                                    t.glass_line
+                                })
+                                .bg(if on { t.accent.opacity(0.12) } else { t.panel })
+                                .hover(|d| d.border_color(t.accent.opacity(0.5)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .font_family(MONO)
+                                .text_size(px(11.))
+                                .text_color(if on { t.ink } else { t.muted })
+                                .child(icon("key-round", 11., if on { t.accent } else { t.faint }))
+                                .child(k.clone())
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.set_key_file(k2.clone(), cx)
+                                }))
+                        })),
+                )
+            })
             .when(pw && !a.password_allowed && a.typed_wrong.is_none(), |d| {
                 d.child(
                     div()
@@ -1312,6 +1380,76 @@ impl Rackline {
 }
 
 /// A secondary button, for retries and other next steps.
+/// Private keys in ~/.ssh, as `~/.ssh/name`, so a sign-in can offer them.
+pub fn local_keys() -> Vec<String> {
+    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
+        return vec![];
+    };
+    let dir = std::path::Path::new(&home).join(".ssh");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return vec![];
+    };
+    let mut keys: Vec<String> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with(".pub") || name.starts_with("known_hosts") || name == "config" {
+                return None;
+            }
+            let mut head = [0u8; 64];
+            let n =
+                std::io::Read::read(&mut std::fs::File::open(e.path()).ok()?, &mut head).ok()?;
+            let head = String::from_utf8_lossy(&head[..n]);
+            (head.starts_with("-----BEGIN") && head.contains("PRIVATE KEY"))
+                .then(|| format!("~/.ssh/{name}"))
+        })
+        .collect();
+    keys.sort_by_key(|k| (!k.contains("id_"), k.clone()));
+    keys.truncate(6);
+    keys
+}
+
+impl Rackline {
+    pub fn set_key_file(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(f) = self.fields.get_mut(&FieldId::AuthKey) {
+            f.text = zeroize::Zeroizing::new(path);
+        }
+        cx.notify();
+    }
+
+    /// Open the system file picker for a private key.
+    pub fn pick_key_file(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use this key".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(p) = paths.into_iter().next() else {
+                return;
+            };
+            let mut s = p.to_string_lossy().to_string();
+            if let Some(home) = std::env::var_os("HOME") {
+                let home = home.to_string_lossy().to_string();
+                if !home.is_empty() && s.starts_with(&home) {
+                    s = format!("~{}", &s[home.len()..]);
+                }
+            }
+            // A .pub file was picked: use the private key beside it.
+            if let Some(stem) = s.strip_suffix(".pub") {
+                s = stem.to_string();
+            }
+            let _ = this.update(cx, |this, cx| this.set_key_file(s, cx));
+        })
+        .detach();
+    }
+}
+
 pub fn ghost_button(t: &Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
     crate::server::btn(t, id, label, crate::server::Btn::Secondary)
 }

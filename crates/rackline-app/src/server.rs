@@ -2188,7 +2188,13 @@ impl Rackline {
                         .justify_center()
                         .text_size(px(12.))
                         .text_color(t.muted)
-                        .child("No programs seem to be accepting connections. If that looks wrong, the server may lack the ss tool (package iproute2)."),
+                        .child(
+                            div()
+                                .max_w(px(380.))
+                                .text_center()
+                                .whitespace_normal()
+                                .child("No programs seem to be accepting connections. If that looks wrong, the server may lack the ss tool (package iproute2)."),
+                        ),
                 )
             })
             .when(listening > 0, |d| {
