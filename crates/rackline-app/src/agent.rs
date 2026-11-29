@@ -10,6 +10,7 @@ use gpui_kit::*;
 use crate::agentcore::{self as ac, AuditEntry, Gate, Msg, Verdict};
 use crate::field::FieldId;
 use crate::live::rt;
+use crate::providers::{self, Cli};
 use crate::rack::c;
 use crate::server::{glass, glow_button, side_panel};
 use crate::store::{AgentSettings, Rule};
@@ -214,7 +215,9 @@ impl Rackline {
 
     fn agent_ready(&self) -> bool {
         let a = self.agent_settings();
-        a.enabled && !a.model.trim().is_empty() && !a.endpoint.trim().is_empty()
+        a.enabled
+            && !a.endpoint.trim().is_empty()
+            && (!a.model.trim().is_empty() || Cli::from_endpoint(&a.endpoint).is_some())
     }
 
     fn agent_toast(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
@@ -239,6 +242,8 @@ impl Rackline {
         }
         self.agent_setup = true;
         self.agent_msg = None;
+        self.agent_test = None;
+        self.agent_clis = None;
         cx.notify();
     }
 
@@ -260,13 +265,14 @@ impl Rackline {
         if model.is_empty() && ac::api_of(&endpoint) == ac::Api::Anthropic {
             model = "claude-opus-5-5".into();
         }
-        if model.is_empty() {
+        let cli = Cli::from_endpoint(&endpoint);
+        if model.is_empty() && cli.is_none() {
             self.agent_msg = Some("Name the model to use.".into());
             cx.notify();
             return;
         }
         let have_key = !key.is_empty() || !self.agent_settings().api_key.is_empty();
-        if ac::api_of(&endpoint) == ac::Api::Anthropic && !have_key {
+        if cli.is_none() && ac::api_of(&endpoint) == ac::Api::Anthropic && !have_key {
             self.agent_msg = Some("Paste your API key. It is kept only inside the vault.".into());
             cx.notify();
             return;
@@ -784,6 +790,7 @@ impl Rackline {
             )
             .child(
                 div()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -796,15 +803,29 @@ impl Rackline {
                     )
                     .child(
                         div()
+                            .truncate()
                             .font_family(MONO)
                             .text_size(px(10.))
                             .text_color(t.muted)
-                            .child(if a.enabled && !a.model.is_empty() {
-                                format!("{} · your key", a.model)
+                            .child(if a.enabled {
+                                provider_label(&a)
                             } else {
-                                "your model · your key · off by default".into()
+                                "off · pick a model to start".into()
                             }),
                     ),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(26.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(t.glass_line)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("settings", 13., t.muted)),
             );
 
         // Chat.
@@ -970,10 +991,12 @@ impl Rackline {
         // Ask box.
         let focused = self.focused(FieldId::AgentAsk, window);
         let tokens = run.map(|r| r.tokens).unwrap_or(0);
-        let model = if a.model.is_empty() {
-            "your model".to_string()
-        } else {
+        let model = if !a.model.is_empty() {
             a.model.clone()
+        } else if let Some(c) = Cli::from_endpoint(&a.endpoint) {
+            c.product().to_string()
+        } else {
+            "your model".to_string()
         };
         let ask = div()
             .rounded(px(14.))
@@ -1632,10 +1655,36 @@ impl Rackline {
         let t = self.theme;
         let dark = t.mode == Mode::Dark;
         let a = self.agent_settings().clone();
+        if self.agent_clis.is_none() {
+            self.agent_clis = Some(
+                Cli::ALL
+                    .iter()
+                    .map(|c| (*c, providers::detect(*c)))
+                    .collect(),
+            );
+        }
+        let clis = self.agent_clis.clone().unwrap_or_default();
+        let cli_status = |c: Cli| {
+            clis.iter()
+                .find(|(x, _)| *x == c)
+                .map(|(_, s)| s.clone())
+                .unwrap_or(providers::Status::Missing)
+        };
+        let endpoint_now = self.fields[&FieldId::AgentEndpoint]
+            .as_str()
+            .trim()
+            .to_string();
+        let picked = PROVIDERS
+            .iter()
+            .position(|p| !p.endpoint.is_empty() && p.endpoint == endpoint_now)
+            .or_else(|| {
+                (!endpoint_now.is_empty() || self.agent_other).then_some(PROVIDERS.len() - 1)
+            });
+
         let field = |this: &Self,
                      id: FieldId,
                      label: &'static str,
-                     hint: &'static str,
+                     hint: String,
                      cx: &mut Context<Self>| {
             div()
                 .flex()
@@ -1661,62 +1710,315 @@ impl Rackline {
                         .flex()
                         .items_center(),
                 )
-                .child(div().text_size(px(11.)).text_color(t.faint).child(hint))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(t.faint)
+                        .whitespace_normal()
+                        .child(hint),
+                )
         };
-        let preset = |id: &'static str,
-                      label: &'static str,
-                      url: &'static str,
-                      model: &'static str,
-                      cx: &mut Context<Self>| {
+
+        // ---- the provider cards
+        let saved_key_for = |p: &Provider| !a.api_key.is_empty() && a.endpoint == p.endpoint;
+        let card = |i: usize, p: &'static Provider, cx: &mut Context<Self>| {
+            let on = picked == Some(i);
+            let (dot, status) = match p.kind {
+                PKind::Cli(c) => match cli_status(c) {
+                    providers::Status::Installed {
+                        signed_in: Some(true),
+                        ..
+                    } => (t.ok, "Signed in".to_string()),
+                    providers::Status::Installed {
+                        signed_in: Some(false),
+                        ..
+                    } => (t.warn, "Sign in needed".to_string()),
+                    providers::Status::Installed {
+                        signed_in: None, ..
+                    } => (t.ok, "Installed".to_string()),
+                    providers::Status::Missing => (t.faint, "Not installed".to_string()),
+                },
+                PKind::Key if saved_key_for(p) => (t.ok, "Key saved".to_string()),
+                PKind::Key => (t.faint, "Needs an API key".to_string()),
+                PKind::Local => (t.faint, "No key needed".to_string()),
+                PKind::Other => (t.faint, "Your own URL".to_string()),
+            };
             div()
-                .id(id)
-                .h(px(30.))
-                .px(px(12.))
-                .rounded(px(8.))
+                .id(p.id)
+                .w(px(170.))
+                .flex_none()
+                .p(px(12.))
+                .rounded(px(10.))
                 .border_1()
-                .border_color(t.glass_line)
-                .flex()
-                .items_center()
-                .text_size(px(12.))
-                .text_color(t.ink)
+                .border_color(if on {
+                    t.accent.opacity(0.8)
+                } else {
+                    t.glass_line
+                })
+                .bg(if on {
+                    t.accent.opacity(if dark { 0.10 } else { 0.08 })
+                } else if dark {
+                    hsla(0., 0., 1., 0.02)
+                } else {
+                    hsla(0., 0., 1., 0.7)
+                })
+                .hover(|d| d.border_color(t.accent.opacity(0.5)))
                 .cursor_pointer()
-                .hover(|d| d.bg(t.accent_soft))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(icon(p.icon, 14., if on { t.accent } else { t.muted }).flex_none())
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.ink)
+                                .child(p.title),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .text_color(t.muted)
+                        .whitespace_normal()
+                        .child(p.sub),
+                )
+                .child(
+                    div()
+                        .mt(px(2.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .font_family(MONO)
+                        .text_size(px(10.))
+                        .text_color(if dot == t.faint { t.faint } else { t.ink })
+                        .child(div().size(px(6.)).rounded_full().bg(dot))
+                        .child(status),
+                )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let saved = this.agent_settings().clone();
+                    this.agent_other = matches!(p.kind, PKind::Other);
                     if let Some(f) = this.fields.get_mut(&FieldId::AgentEndpoint) {
-                        f.text = zeroize::Zeroizing::new(url.into());
+                        let e = if matches!(p.kind, PKind::Other)
+                            && Cli::from_endpoint(&saved.endpoint).is_none()
+                            && !PROVIDERS.iter().any(|q| q.endpoint == saved.endpoint)
+                        {
+                            saved.endpoint.clone()
+                        } else {
+                            p.endpoint.to_string()
+                        };
+                        f.text = zeroize::Zeroizing::new(e);
                     }
                     if let Some(f) = this.fields.get_mut(&FieldId::AgentModel) {
-                        f.text = zeroize::Zeroizing::new(model.into());
+                        let m = if saved.endpoint == p.endpoint {
+                            saved.model.clone()
+                        } else {
+                            p.model.to_string()
+                        };
+                        f.text = zeroize::Zeroizing::new(m);
                     }
+                    this.agent_msg = None;
+                    this.agent_test = None;
                     cx.notify();
                 }))
-                .child(label)
         };
+        let cards: Vec<_> = PROVIDERS
+            .iter()
+            .enumerate()
+            .map(|(i, p)| card(i, p, cx))
+            .collect();
+
+        // ---- what the picked provider needs
         let key_hint = if a.api_key.is_empty() {
-            "Kept only inside your encrypted vault. Sent only to the endpoint above."
+            "Kept only inside your encrypted vault, and sent only to this provider.".to_string()
         } else {
-            "A key is saved. Leave this empty to keep it."
+            "A key is saved. Leave this empty to keep it.".to_string()
         };
-        let f_end = field(
-            self,
-            FieldId::AgentEndpoint,
-            "Endpoint",
-            "Anthropic Messages, or any OpenAI-compatible chat endpoint. HTTPS, or http to a model on this computer.",
-            cx,
-        );
-        let f_model = field(
-            self,
-            FieldId::AgentModel,
-            "Model",
-            "The model name your endpoint expects.",
-            cx,
-        );
-        let f_key = field(self, FieldId::AgentKey, "API key", key_hint, cx);
+        let step = |n: &'static str, body: Div| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .size(px(20.))
+                        .flex_none()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(t.glass_line)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .font_family(MONO)
+                        .text_size(px(10.5))
+                        .text_color(t.muted)
+                        .child(n),
+                )
+                .child(
+                    body.text_size(px(12.5))
+                        .line_height(px(20.))
+                        .text_color(t.ink),
+                )
+        };
+        let code = |s: &str| {
+            div()
+                .px(px(6.))
+                .rounded(px(4.))
+                .bg(if dark {
+                    hsla(0., 0., 1., 0.06)
+                } else {
+                    hsla(0., 0., 0., 0.05)
+                })
+                .font_family(MONO)
+                .text_size(px(11.5))
+                .child(s.to_string())
+        };
+        let mut details = div().flex().flex_col().gap(px(14.));
+        match picked.map(|i| &PROVIDERS[i]) {
+            None => {
+                details = details.child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(t.muted)
+                        .child("Pick how the agent should think. A subscription you already pay for is usually easiest."),
+                );
+            }
+            Some(p) => {
+                details = details.child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(19.))
+                        .text_color(t.muted)
+                        .whitespace_normal()
+                        .child(p.about),
+                );
+                match p.kind {
+                    PKind::Cli(c) => {
+                        let st = cli_status(c);
+                        let found = match &st {
+                            providers::Status::Installed { path, signed_in } => {
+                                Some((path.clone(), *signed_in))
+                            }
+                            providers::Status::Missing => None,
+                        };
+                        let ok = matches!(found, Some((_, Some(true))));
+                        details = details
+                            .child(step(
+                                "1",
+                                div().flex().flex_wrap().items_center().gap(px(6.)).child(match &found {
+                                    Some((path, _)) => div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(icon("circle-check", 13., t.ok))
+                                        .child(format!("{} is installed", c.product()))
+                                        .child(code(&path.to_string_lossy())),
+                                    None => div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(format!("Install {} in Terminal:", c.product()))
+                                        .child(code(c.install())),
+                                }),
+                            ))
+                            .child(step(
+                                "2",
+                                div().flex().items_center().gap(px(6.)).child(if ok {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(icon("circle-check", 13., t.ok))
+                                        .child("Signed in with your account")
+                                } else {
+                                    div().child(format!("Sign in once: {}.", c.sign_in()))
+                                }),
+                            ))
+                            .child(step(
+                                "3",
+                                div().child("Press Test, then Turn on the agent. Usage counts toward your plan's limits."),
+                            ))
+                            .child(field(
+                                self,
+                                FieldId::AgentModel,
+                                "Model (optional)",
+                                "Leave empty to use the CLI's default model.".into(),
+                                cx,
+                            ));
+                    }
+                    PKind::Key => {
+                        details = details
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .text_size(px(11.))
+                                    .text_color(t.faint)
+                                    .child("Sends to")
+                                    .child(code(p.endpoint)),
+                            )
+                            .child(field(
+                                self,
+                                FieldId::AgentModel,
+                                "Model",
+                                p.model_hint.into(),
+                                cx,
+                            ))
+                            .child(field(
+                                self,
+                                FieldId::AgentKey,
+                                "API key",
+                                key_hint.clone(),
+                                cx,
+                            ));
+                    }
+                    PKind::Local => {
+                        details = details
+                            .child(field(
+                                self,
+                                FieldId::AgentEndpoint,
+                                "Address",
+                                "Ollama's OpenAI-compatible address. Change the port if you moved it.".into(),
+                                cx,
+                            ))
+                            .child(field(self, FieldId::AgentModel, "Model", p.model_hint.into(), cx));
+                    }
+                    PKind::Other => {
+                        details = details
+                            .child(field(
+                                self,
+                                FieldId::AgentEndpoint,
+                                "Endpoint",
+                                "An Anthropic Messages or OpenAI-compatible chat URL. HTTPS, or http to this computer.".into(),
+                                cx,
+                            ))
+                            .child(field(self, FieldId::AgentModel, "Model", p.model_hint.into(), cx))
+                            .child(field(self, FieldId::AgentKey, "API key (if it needs one)", key_hint.clone(), cx));
+                    }
+                }
+            }
+        }
+
         let msg = self.agent_msg.clone();
+        let test = self.agent_test.clone();
+        let testing = self.agent_testing;
         let enabled = a.enabled;
         div()
+            .id("agent-setup")
             .flex_1()
             .min_w_0()
+            .min_h_0()
+            .h_full()
+            .overflow_y_scroll()
+            .pb(px(24.))
             .flex()
             .flex_col()
             .gap(px(16.))
@@ -1733,33 +2035,67 @@ impl Rackline {
                     .line_height(px(46.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(t.ink)
-                    .child("Bring your own model."),
+                    .child("Choose the AI that helps you."),
             )
-            .child(div().max_w(px(640.)).text_size(px(13.)).line_height(px(19.)).text_color(t.muted).child(
-                "Rackline has no AI of its own and no account. You pick the endpoint and the key; the agent talks only to that endpoint, sees one server at a time, and every command goes past your rules first.",
+            .child(div().max_w(px(720.)).text_size(px(13.)).line_height(px(19.)).text_color(t.muted).whitespace_normal().child(
+                "Use a subscription you already pay for, an API key, or a model on this computer. Rackline has no AI or account of its own. The agent sees one server at a time and only suggests steps; every command goes past your rules first.",
             ))
             .child(
                 glass(&t)
-                    .max_w(px(720.))
-                    .p(px(22.))
+                    .max_w(px(760.))
+                    .p(px(20.))
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
+                    .gap(px(18.))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .child(div().text_size(px(12.)).text_color(t.muted).child("Start from"))
-                            .child(preset("pre-anthropic", "Anthropic", "https://api.anthropic.com/v1/messages", "claude-opus-5-5", cx))
-                            .child(preset("pre-openai", "OpenAI", "https://api.openai.com/v1/chat/completions", "", cx))
-                            .child(preset("pre-ollama", "Ollama on this computer", "http://localhost:11434/v1/chat/completions", "", cx)),
+                            .child(div().flex_1().text_size(px(12.)).text_color(t.muted).child("1 · Pick a provider"))
+                            .child(
+                                div()
+                                    .id("agent-rescan")
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .text_size(px(11.))
+                                    .text_color(t.muted)
+                                    .cursor_pointer()
+                                    .hover(|d| d.text_color(t.ink))
+                                    .child(icon("refresh-cw", 11., t.muted))
+                                    .child("Check again")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.agent_clis = None;
+                                        cx.notify();
+                                    })),
+                            ),
                     )
-                    .child(f_end)
-                    .child(f_model)
-                    .child(f_key)
+                    .child(div().flex().flex_wrap().gap(px(10.)).children(cards))
+                    .child(div().h(px(1.)).bg(t.glass_line))
+                    .child(div().text_size(px(12.)).text_color(t.muted).child("2 · Set it up"))
+                    .child(details)
+                    .when_some(test, |d, r| {
+                        let (ok, text) = match r {
+                            Ok(s) => (true, s),
+                            Err(e) => (false, e),
+                        };
+                        d.child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(8.))
+                                .px(px(12.))
+                                .py(px(9.))
+                                .rounded(px(8.))
+                                .bg(if ok { t.ok } else { t.danger }.opacity(0.08))
+                                .border_1()
+                                .border_color(if ok { t.ok } else { t.danger }.opacity(0.3))
+                                .child(icon(if ok { "circle-check" } else { "circle-alert" }, 14., if ok { t.ok } else { t.danger }))
+                                .child(div().flex_1().text_size(px(12.)).text_color(t.ink).whitespace_normal().child(text)),
+                        )
+                    })
                     .when_some(msg, |d, m| {
-                        d.child(div().text_size(px(12.)).text_color(t.danger).child(m))
+                        d.child(div().text_size(px(12.)).text_color(t.danger).whitespace_normal().child(m))
                     })
                     .child(
                         div()
@@ -1768,42 +2104,31 @@ impl Rackline {
                             .gap(px(8.))
                             .when(enabled, |d| {
                                 d.child(
-                                    div()
-                                        .id("agent-off")
-                                        .h(px(34.))
-                                        .px(px(14.))
-                                        .rounded(px(8.))
-                                        .flex()
-                                        .items_center()
-                                        .text_size(px(12.5))
-                                        .text_color(t.ink)
-                                        .cursor_pointer()
-                                        .hover(|d| d.bg(t.accent_soft))
+                                    crate::server::btn(&t, "agent-off", "Turn off and forget key", crate::server::Btn::Ghost)
                                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                             this.agent_turn_off(true, cx)
-                                        }))
-                                        .child("Turn off and forget key"),
+                                        })),
                                 )
                                 .child(
-                                    div()
-                                        .id("agent-cancel")
-                                        .h(px(34.))
-                                        .px(px(14.))
-                                        .rounded(px(8.))
-                                        .flex()
-                                        .items_center()
-                                        .text_size(px(12.5))
-                                        .text_color(t.ink)
-                                        .cursor_pointer()
-                                        .hover(|d| d.bg(t.accent_soft))
+                                    crate::server::btn(&t, "agent-cancel", "Back to the seat", crate::server::Btn::Ghost)
                                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                             this.agent_setup = false;
                                             cx.notify();
-                                        }))
-                                        .child("Back to the seat"),
+                                        })),
                                 )
                             })
                             .child(div().flex_1())
+                            .when(picked.is_some(), |d| {
+                                d.child(
+                                    crate::server::btn(
+                                        &t,
+                                        "agent-test",
+                                        if testing { "Testing…" } else { "Test" },
+                                        crate::server::Btn::Secondary,
+                                    )
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.agent_run_test(cx))),
+                                )
+                            })
                             .child(
                                 glow_button(
                                     "agent-save",
@@ -1818,4 +2143,209 @@ impl Rackline {
             )
             .into_any_element()
     }
+
+    /// Ask the picked provider for one tiny answer, so problems show up here
+    /// and not halfway through a task.
+    fn agent_run_test(&mut self, cx: &mut Context<Self>) {
+        if self.agent_testing {
+            return;
+        }
+        let endpoint = self.fields[&FieldId::AgentEndpoint]
+            .as_str()
+            .trim()
+            .to_string();
+        let model = self.fields[&FieldId::AgentModel]
+            .as_str()
+            .trim()
+            .to_string();
+        let typed = self.fields[&FieldId::AgentKey].as_str().trim().to_string();
+        let saved = self.agent_settings().clone();
+        let key = if typed.is_empty() && saved.endpoint == endpoint {
+            saved.api_key
+        } else {
+            typed
+        };
+        if let Err(e) = ac::check_endpoint(&endpoint) {
+            self.agent_test = Some(Err(e));
+            cx.notify();
+            return;
+        }
+        let model = if model.is_empty()
+            && ac::api_of(&endpoint) == ac::Api::Anthropic
+            && Cli::from_endpoint(&endpoint).is_none()
+        {
+            "claude-opus-5-5".to_string()
+        } else {
+            model
+        };
+        if model.is_empty() && Cli::from_endpoint(&endpoint).is_none() {
+            self.agent_test = Some(Err("Name the model to use first.".into()));
+            cx.notify();
+            return;
+        }
+        let who = Cli::from_endpoint(&endpoint)
+            .map(|c| c.product().to_string())
+            .or_else(|| {
+                PROVIDERS
+                    .iter()
+                    .find(|p| p.endpoint == endpoint)
+                    .map(|p| p.title.to_string())
+            })
+            .unwrap_or_else(|| "The endpoint".into());
+        self.agent_testing = true;
+        self.agent_test = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let started = Instant::now();
+            let r = rt()
+                .spawn(async move {
+                    let system = "This is a connection test from Rackline. Answer only with this JSON: \
+                                  {\"say\": \"ready\", \"steps\": [], \"done\": true}";
+                    let msgs = [Msg { role: "user".into(), content: "Are you there?".into() }];
+                    ac::ask_model(&endpoint, &model, &key, system, &msgs).await
+                })
+                .await;
+            let secs = started.elapsed().as_secs_f32();
+            let _ = this.update(cx, |this, cx| {
+                this.agent_testing = false;
+                this.agent_test = Some(match r {
+                    Ok(Ok(reply)) if ac::parse_plan(&reply.text).is_ok() => {
+                        Ok(format!("Works. {who} answered in {secs:.1} s."))
+                    }
+                    Ok(Ok(_)) => Ok(format!(
+                        "{who} answered in {secs:.1} s, but not in the plan format. It may still work; a stronger model follows it better."
+                    )),
+                    Ok(Err(e)) => Err(e),
+                    Err(e) => Err(e.to_string()),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
+
+/// "Claude subscription · default model", "OpenAI API · gpt-…" and so on.
+fn provider_label(a: &AgentSettings) -> String {
+    let who = PROVIDERS
+        .iter()
+        .find(|p| !p.endpoint.is_empty() && p.endpoint == a.endpoint)
+        .map_or("Own endpoint", |p| p.title);
+    let model = if a.model.is_empty() {
+        "default model"
+    } else {
+        a.model.as_str()
+    };
+    format!("{who} · {model}")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PKind {
+    Cli(Cli),
+    Key,
+    Local,
+    Other,
+}
+
+struct Provider {
+    id: &'static str,
+    icon: &'static str,
+    title: &'static str,
+    sub: &'static str,
+    about: &'static str,
+    endpoint: &'static str,
+    model: &'static str,
+    model_hint: &'static str,
+    kind: PKind,
+}
+
+const PROVIDERS: &[Provider] = &[
+    Provider {
+        id: "p-claude",
+        icon: "sparkles",
+        title: "Claude subscription",
+        sub: "Pro or Max, through Claude Code",
+        about: "Uses Claude Code, Anthropic's own command-line tool, signed in with your Claude account on this computer. Rackline never sees your login: it runs claude with its tools turned off and asks only for a plan.",
+        endpoint: "cli:claude",
+        model: "",
+        model_hint: "",
+        kind: PKind::Cli(Cli::Claude),
+    },
+    Provider {
+        id: "p-chatgpt",
+        icon: "bot",
+        title: "ChatGPT subscription",
+        sub: "Plus, Pro or Business, through Codex CLI",
+        about: "Uses Codex CLI, OpenAI's own command-line tool, signed in with your ChatGPT account on this computer. Rackline never sees your login: it runs codex in read-only mode and asks only for a plan.",
+        endpoint: "cli:codex",
+        model: "",
+        model_hint: "",
+        kind: PKind::Cli(Cli::Codex),
+    },
+    Provider {
+        id: "p-anthropic",
+        icon: "key",
+        title: "Anthropic API",
+        sub: "Pay per use with an API key",
+        about: "Talks to Anthropic directly with a key from console.anthropic.com. Billed by Anthropic per use, separately from a Claude subscription.",
+        endpoint: "https://api.anthropic.com/v1/messages",
+        model: "claude-opus-5-5",
+        model_hint: "For example claude-opus-5-5 or claude-sonnet-5-5.",
+        kind: PKind::Key,
+    },
+    Provider {
+        id: "p-openai",
+        icon: "key",
+        title: "OpenAI API",
+        sub: "Pay per use with an API key",
+        about: "Talks to OpenAI directly with a key from platform.openai.com. Billed by OpenAI per use, separately from ChatGPT.",
+        endpoint: "https://api.openai.com/v1/chat/completions",
+        model: "",
+        model_hint: "The model name from your OpenAI dashboard.",
+        kind: PKind::Key,
+    },
+    Provider {
+        id: "p-gemini",
+        icon: "key",
+        title: "Gemini API",
+        sub: "Key from Google AI Studio",
+        about: "Talks to Google's Gemini API with a key from aistudio.google.com. Google AI Pro and Ultra subscriptions can't be used by other apps, so Gemini needs an API key.",
+        endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        model: "",
+        model_hint: "The Gemini model name from AI Studio.",
+        kind: PKind::Key,
+    },
+    Provider {
+        id: "p-openrouter",
+        icon: "network",
+        title: "OpenRouter",
+        sub: "Many models with one key",
+        about: "One key from openrouter.ai reaches models from many companies. Billed by OpenRouter per use.",
+        endpoint: "https://openrouter.ai/api/v1/chat/completions",
+        model: "",
+        model_hint: "A model id from openrouter.ai/models, such as anthropic/claude-sonnet-5-5.",
+        kind: PKind::Key,
+    },
+    Provider {
+        id: "p-ollama",
+        icon: "laptop",
+        title: "Ollama",
+        sub: "Free, runs on this computer",
+        about: "Runs an open model on this computer with Ollama. Nothing leaves your machine except the commands that go to your server. Smaller models plan less reliably.",
+        endpoint: "http://localhost:11434/v1/chat/completions",
+        model: "",
+        model_hint: "A model you have pulled with ollama pull.",
+        kind: PKind::Local,
+    },
+    Provider {
+        id: "p-other",
+        icon: "link-2",
+        title: "Other endpoint",
+        sub: "Any OpenAI-compatible URL",
+        about: "Any server that speaks the OpenAI chat API or Anthropic Messages, such as LM Studio, vLLM or a company gateway.",
+        endpoint: "",
+        model: "",
+        model_hint: "The model name your endpoint expects.",
+        kind: PKind::Other,
+    },
+];

@@ -570,6 +570,9 @@ pub fn api_of(endpoint: &str) -> Api {
 /// Keys go only over HTTPS, except to a model on this computer.
 pub fn check_endpoint(endpoint: &str) -> Result<(), String> {
     let e = endpoint.trim();
+    if crate::providers::Cli::from_endpoint(e).is_some() {
+        return Ok(());
+    }
     if e.starts_with("https://") {
         return Ok(());
     }
@@ -589,6 +592,7 @@ pub struct Msg {
     pub content: String,
 }
 
+#[derive(Debug)]
 pub struct Reply {
     pub text: String,
     pub tokens: u64,
@@ -634,6 +638,9 @@ pub async fn ask_model(
     msgs: &[Msg],
 ) -> Result<Reply, String> {
     check_endpoint(endpoint)?;
+    if let Some(cli) = crate::providers::Cli::from_endpoint(endpoint) {
+        return crate::providers::ask(cli, model, system, msgs).await;
+    }
     let api = api_of(endpoint);
     // First with structured output; once more without, for endpoints and
     // models that do not support it.

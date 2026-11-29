@@ -420,7 +420,7 @@ impl Rackline {
                                 .gap(px(6.))
                                 .child(labelled(
                                     FieldId::AuthKey,
-                                    format!("Key file (type a path, or browse)"),
+                                    "Key file (type a path, or browse)".to_string(),
                                     cx,
                                 ))
                                 .child(

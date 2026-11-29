@@ -15,6 +15,7 @@ mod hints;
 mod keys;
 mod live;
 mod pins;
+mod providers;
 mod rack;
 mod screens;
 mod security;
@@ -115,6 +116,13 @@ pub struct Rackline {
     agent: Option<agent::AgentRun>,
     agent_setup: bool,
     agent_msg: Option<String>,
+    /// The result of the last Test on the agent setup screen.
+    agent_test: Option<Result<String, String>>,
+    agent_testing: bool,
+    /// "Other endpoint" is picked on the agent setup screen.
+    agent_other: bool,
+    /// Subscription CLIs found on this computer, read when setup opens.
+    agent_clis: Option<Vec<(providers::Cli, providers::Status)>>,
     /// Open `ssh -L` tunnels, and suggestion-bar hints you dismissed.
     tunnels: Vec<tunnels::Tunnel>,
     tunnel_msg: Option<String>,
@@ -246,6 +254,10 @@ impl Rackline {
             agent: None,
             agent_setup: false,
             agent_msg: None,
+            agent_test: None,
+            agent_testing: false,
+            agent_other: false,
+            agent_clis: None,
             tunnels: vec![],
             tunnel_msg: None,
             hint_dismissed: vec![],
