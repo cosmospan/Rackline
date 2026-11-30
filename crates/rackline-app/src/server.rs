@@ -70,6 +70,22 @@ pub fn bloom(color: Hsla, size: f32) -> Div {
 /// Glass panel: the design's `.glass`.
 pub fn glass(t: &Theme) -> Div {
     let dark = t.mode == Mode::Dark;
+    if !t.rack {
+        // Clean: a flat panel with a hairline border and a soft lift.
+        return div()
+            .relative()
+            .rounded(px(10.))
+            .bg(t.panel)
+            .border_1()
+            .border_color(t.glass_line)
+            .shadow(vec![shadow(
+                hsla(0., 0., 0., if dark { 0.25 } else { 0.05 }),
+                1.,
+                2.,
+                0.,
+                false,
+            )]);
+    }
     div()
         .relative()
         .rounded(px(16.))
@@ -170,6 +186,12 @@ pub fn btn(
         }
     };
     match v {
+        Btn::Primary if !t.rack => base
+            .bg(t.accent)
+            .border_color(t.accent)
+            .text_color(c(0xFFFFFF))
+            .hover(move |d| d.opacity(0.92))
+            .active(move |d| d.opacity(0.85)),
         Btn::Primary => base
             .bg(c(PRIMARY))
             .border_color(c(PRIMARY_LINE))
@@ -177,6 +199,12 @@ pub fn btn(
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|d| d.bg(c(PRIMARY_HOVER)))
             .active(|d| d.bg(c(PRIMARY_DOWN))),
+        Btn::Secondary if !t.rack => base
+            .bg(t.panel)
+            .border_color(if dark { c(0x30353D) } else { c(0xD1D5DB) })
+            .text_color(t.ink)
+            .hover(move |d| d.bg(tint(0.05)))
+            .active(move |d| d.bg(tint(0.09))),
         Btn::Secondary => base
             .bg(if dark { c(0x1A1D20) } else { c(0xFFFFFF) })
             .border_color(if dark { c(0x30353A) } else { c(0xD6D1C8) })
@@ -208,7 +236,11 @@ pub fn kbd(keys: &'static str) -> Div {
         .px(px(5.))
         .py(px(1.))
         .rounded(px(4.))
-        .bg(rgba(0x1A12041F))
+        .bg(if crate::theme::rack_look() {
+            rgba(0x1A12041F)
+        } else {
+            rgba(0xFFFFFF2E)
+        })
         .font_family(MONO)
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
@@ -223,6 +255,8 @@ pub fn glow_button(
     keys: &'static str,
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
+    let rack = crate::theme::rack_look();
+    let accent = c(crate::theme::accent_hex());
     div()
         .id(id)
         .flex_none()
@@ -230,17 +264,26 @@ pub fn glow_button(
         .px(px(14.))
         .rounded(px(7.))
         .border_1()
-        .border_color(c(PRIMARY_LINE))
-        .bg(c(PRIMARY))
-        .hover(|d| d.bg(c(PRIMARY_HOVER)))
-        .active(|d| d.bg(c(PRIMARY_DOWN)))
+        .map(|d| {
+            if rack {
+                d.border_color(c(PRIMARY_LINE))
+                    .bg(c(PRIMARY))
+                    .hover(|d| d.bg(c(PRIMARY_HOVER)))
+                    .active(|d| d.bg(c(PRIMARY_DOWN)))
+            } else {
+                d.border_color(accent)
+                    .bg(accent)
+                    .hover(|d| d.opacity(0.92))
+                    .active(|d| d.opacity(0.85))
+            }
+        })
         .flex()
         .items_center()
         .justify_center()
         .gap(px(10.))
         .text_size(px(12.5))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c(PRIMARY_INK))
+        .text_color(if rack { c(PRIMARY_INK) } else { c(0xFFFFFF) })
         .cursor_pointer()
         .child(label)
         .when(!keys.is_empty(), |d| d.child(kbd(keys)))
@@ -402,7 +445,9 @@ pub fn side_panel(t: &Theme) -> Div {
         .h_full()
         .border_r_1()
         .border_color(t.glass_line)
-        .bg(if dark {
+        .bg(if !t.rack {
+            t.panel.into()
+        } else if dark {
             linear_gradient(
                 180.,
                 linear_color_stop(c(0x0B0D0E), 0.),
@@ -422,7 +467,9 @@ pub fn side_panel(t: &Theme) -> Div {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .when(dark, |d| d.child(side_rail(true)).child(side_rail(false)))
+        .when(dark && t.rack, |d| {
+            d.child(side_rail(true)).child(side_rail(false))
+        })
 }
 
 /// Canvas: a ring gauge with a two-colour arc, as in the design's Gauge.
@@ -605,6 +652,112 @@ struct Node {
     h: f32,
     /// Has a trace to the WAN or the localhost bus.
     wired: bool,
+}
+
+/// The Clean look's "What's running": a plain list instead of the circuit board.
+fn services_list(
+    t: &Theme,
+    public: &[Node],
+    local: &[Node],
+    fail2ban: Option<bool>,
+    exposed: bool,
+    listening: usize,
+) -> Div {
+    let row = |n: &Node, scope: &'static str| {
+        let (status, col) = match n.kind {
+            Kind::Bad => ("Review", t.danger),
+            Kind::Hot => ("Public", t.warn),
+            Kind::Ghost => ("Info", t.faint),
+            Kind::Plain => ("OK", t.ok),
+        };
+        div()
+            .h(px(38.))
+            .px(px(18.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .border_t_1()
+            .border_color(t.glass_line)
+            .child(div().flex_none().size(px(7.)).rounded_full().bg(col))
+            .child(
+                div()
+                    .w(px(130.))
+                    .flex_none()
+                    .font_family(MONO)
+                    .text_size(px(12.))
+                    .text_color(t.ink)
+                    .truncate()
+                    .child(n.name.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .text_color(t.muted)
+                    .truncate()
+                    .child(n.sub.clone()),
+            )
+            .child(
+                div()
+                    .w(px(80.))
+                    .flex_none()
+                    .text_size(px(11.5))
+                    .text_color(t.faint)
+                    .child(scope),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(7.))
+                    .py(px(1.))
+                    .rounded(px(5.))
+                    .bg(col.opacity(0.12))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(col)
+                    .child(status),
+            )
+    };
+    let guard = match fail2ban {
+        Some(true) => Some(("Login guard on (fail2ban)", t.ok)),
+        Some(false) if exposed => Some(("No login guard: fail2ban is off", t.danger)),
+        _ => None,
+    };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(42.))
+        .bottom_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .children(public.iter().map(|n| row(n, "Internet")))
+                .children(local.iter().map(|n| row(n, "Local only"))),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .h(px(36.))
+                .px(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_t_1()
+                .border_color(t.glass_line)
+                .text_size(px(11.5))
+                .text_color(t.muted)
+                .when_some(guard, |d, (text, col)| {
+                    d.child(div().size(px(7.)).rounded_full().bg(col))
+                        .child(div().text_color(t.ink).child(text))
+                })
+                .child(div().flex_1())
+                .child(format!("{listening} listening")),
+        )
 }
 
 /// Well-known names for ports, when the server did not tell us the process.
@@ -1063,7 +1216,7 @@ impl Rackline {
                             div()
                                 .text_size(px(9.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(if group == "Production" {
+                                .text_color(if group == "Production" && t.rack {
                                     if dark {
                                         c(0xFFC24D)
                                     } else {
@@ -1112,7 +1265,7 @@ impl Rackline {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.ink)
-                            .child("Rack"),
+                            .child(if t.rack { "Rack" } else { "Servers" }),
                     )
                     .child(
                         div()
@@ -1134,11 +1287,28 @@ impl Rackline {
                     .mb(px(2.))
                     .px(px(10.))
                     .rounded(px(9.))
-                    .bg(if dark { c(0x060708) } else { c(0xFFFFFF) })
+                    .bg(if !t.rack {
+                        t.void
+                    } else if dark {
+                        c(0x060708)
+                    } else {
+                        c(0xFFFFFF)
+                    })
                     .border_1()
                     .border_color(hsla(0., 0., if dark { 1. } else { 0. }, 0.06))
                     .shadow(vec![shadow(
-                        hsla(0., 0., 0., if dark { 0.9 } else { 0.08 }),
+                        hsla(
+                            0.,
+                            0.,
+                            0.,
+                            if !t.rack {
+                                0.
+                            } else if dark {
+                                0.9
+                            } else {
+                                0.08
+                            },
+                        ),
                         1.,
                         3.,
                         0.,
@@ -1172,8 +1342,22 @@ impl Rackline {
                     .rounded(px(9.))
                     .border_1()
                     .border_color(hsla(0., 0., if dark { 1. } else { 0. }, 0.07))
-                    .bg(if dark { c(0x111416) } else { c(0xFFFFFF) })
-                    .hover(move |d| d.bg(if dark { c(0x171B1E) } else { c(0xF6F3EE) }))
+                    .bg(if !t.rack {
+                        t.panel
+                    } else if dark {
+                        c(0x111416)
+                    } else {
+                        c(0xFFFFFF)
+                    })
+                    .hover(move |d| {
+                        d.bg(if !t.rack {
+                            t.glass_line
+                        } else if dark {
+                            c(0x171B1E)
+                        } else {
+                            c(0xF6F3EE)
+                        })
+                    })
                     .flex()
                     .items_center()
                     .gap(px(9.))
@@ -1229,16 +1413,28 @@ impl Rackline {
                                 .rounded(px(7.))
                                 .border_1()
                                 .border_dashed()
-                                .border_color(c(AMBER).opacity(0.28))
+                                .border_color(if t.rack {
+                                    c(AMBER).opacity(0.28)
+                                } else {
+                                    t.glass_line
+                                })
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .gap(px(8.))
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(amber_text(&t))
-                                .child(icon("plus", 13., amber_text(&t)))
-                                .child(format!("Slot U{} · add a server", RACK_U - used))
+                                .text_color(if t.rack { amber_text(&t) } else { t.accent })
+                                .child(icon(
+                                    "plus",
+                                    13.,
+                                    if t.rack { amber_text(&t) } else { t.accent },
+                                ))
+                                .child(if t.rack {
+                                    format!("Slot U{} · add a server", RACK_U - used)
+                                } else {
+                                    "Add a server".to_string()
+                                })
                                 .child(
                                     div()
                                         .font_family(MONO)
@@ -1261,13 +1457,19 @@ impl Rackline {
                     .rounded(px(12.))
                     .px(px(12.))
                     .py(px(10.))
-                    .bg(linear_gradient(
-                        135.,
-                        linear_color_stop(col.opacity(0.10), 0.),
-                        linear_color_stop(hsla(0., 0., 1., 0.02), 1.),
-                    ))
+                    .map(|d| {
+                        if t.rack {
+                            d.bg(linear_gradient(
+                                135.,
+                                linear_color_stop(col.opacity(0.10), 0.),
+                                linear_color_stop(hsla(0., 0., 1., 0.02), 1.),
+                            ))
+                            .border_color(col.opacity(0.22))
+                        } else {
+                            d.bg(t.void).border_color(t.glass_line)
+                        }
+                    })
                     .border_1()
-                    .border_color(col.opacity(0.22))
                     .flex()
                     .items_center()
                     .gap(px(10.))
@@ -1279,7 +1481,7 @@ impl Rackline {
                             .bg(if dark { c(0x0A0C0D) } else { c(0xFFFFFF) })
                             .border_1()
                             .border_color(hsla(0., 0., 0.5, 0.15))
-                            .shadow(vec![glow(col.opacity(0.5), 14.)])
+                            .shadow(vec![glow(col.opacity(0.5 * t.glow), 14.)])
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1420,6 +1622,9 @@ impl Rackline {
 
     /// One server in the sidebar: the design's RackUnit, a slim 1U blade.
     pub fn blade(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        if !self.theme.rack {
+            return self.blade_clean(i, cx).into_any_element();
+        }
         if self.theme.mode != Mode::Dark {
             return self.blade_light(i, cx).into_any_element();
         }
@@ -1805,6 +2010,87 @@ impl Rackline {
             }))
     }
 
+    /// One server in the sidebar, Clean look: a plain list row.
+    fn blade_clean(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let u = &self.fleet[i];
+        let active = i == self.selected;
+        let pending = matches!(u.scan, Scan::Pending);
+        let col = if pending {
+            t.faint
+        } else {
+            match u.status() {
+                Severity::Critical => t.danger,
+                Severity::Warning => t.warn,
+                Severity::Info => t.ok,
+            }
+        };
+        div()
+            .id(SharedString::from(format!("blade-{i}")))
+            .relative()
+            .h(px(44.))
+            .flex_none()
+            .px(px(10.))
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .map(|d| {
+                if active {
+                    d.bg(t.accent_soft)
+                } else {
+                    d.hover(move |d| d.bg(t.glass_line))
+                }
+            })
+            .child(div().flex_none().size(px(8.)).rounded_full().bg(col))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(16.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.ink)
+                            .truncate()
+                            .child(u.server.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(10.5))
+                            .line_height(px(13.))
+                            .text_color(t.faint)
+                            .truncate()
+                            .child(self.blade_sub(i)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .font_family(MONO)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(col)
+                    .child(match u.scan {
+                        Scan::Pending | Scan::Failed(_) => "—".to_string(),
+                        _ => u.assessment.score.to_string(),
+                    }),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
+                this.selected = i;
+                let s = if this.screen == Screen::Rack {
+                    Screen::Dashboard
+                } else {
+                    this.screen
+                };
+                this.go(s, w, cx);
+                cx.notify();
+            }))
+    }
+
     /// U number of the selected server, counted like the rack.
     pub fn u_of(&self, i: usize) -> u32 {
         let above: u32 = self.fleet[..i].iter().map(|u| u.height_u as u32).sum();
@@ -1818,7 +2104,11 @@ impl Rackline {
         let u = &self.fleet[i];
         let live = self.live.get(&i);
         let region = region_of(u).map(|r| region_name(&r));
-        let mut eyebrow_text = format!("U{} · {}", self.u_of(i), group_of(u).to_uppercase());
+        let mut eyebrow_text = if t.rack {
+            format!("U{} · {}", self.u_of(i), group_of(u).to_uppercase())
+        } else {
+            group_of(u).to_uppercase()
+        };
         if let Some(r) = region {
             eyebrow_text.push_str(&format!(" · {}", r.to_uppercase()));
         }
@@ -2015,11 +2305,13 @@ impl Rackline {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .child(
-                bloom(c(0xFF8A3D).opacity(0.10), 420.)
-                    .left(relative(0.42))
-                    .top(relative(0.42)),
-            )
+            .when(t.rack, |d| {
+                d.child(
+                    bloom(c(0xFF8A3D).opacity(0.10), 420.)
+                        .left(relative(0.42))
+                        .top(relative(0.42)),
+                )
+            })
             .child(
                 div()
                     .absolute()
@@ -2083,6 +2375,16 @@ impl Rackline {
             );
         }
 
+        if !t.rack {
+            return card.child(services_list(
+                &t,
+                &col1,
+                &col2,
+                u.facts.fail2ban_active,
+                !public.is_empty(),
+                listening,
+            ));
+        }
         let pill = match u.facts.fail2ban_active {
             Some(true) => Some(("Login guard on (fail2ban)", c(GREEN))),
             Some(false) if !public.is_empty() => Some(("No login guard: fail2ban is off", c(RED))),

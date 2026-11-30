@@ -1,4 +1,10 @@
-//! Design tokens from the Doop canvas ("Night shift" dark and "Daylight").
+//! Design tokens. Two looks, each with a dark and a light mode:
+//!
+//! - **Clean** (the default): a flat, neutral console with a blue accent.
+//! - **Server rack**: the original hardware look from the Doop canvas
+//!   ("Night shift" dark and "Daylight"), with amber glow and metal.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use gpui_kit::{rgb, rgba, Hsla};
 
@@ -27,6 +33,31 @@ pub struct Theme {
     pub danger: Hsla,
     /// 1 = full glow, 0.5 subtle, 0 off (Settings → Glow and motion).
     pub glow: f32,
+    /// The Server rack look: metal, LEDs and glow. Off for the Clean look.
+    pub rack: bool,
+}
+
+static RACK_LOOK: AtomicBool = AtomicBool::new(false);
+static ACCENT: AtomicU32 = AtomicU32::new(0x3B82F6);
+
+/// Remember the current look for helpers that don't get a [`Theme`].
+pub fn set_current(t: &Theme) {
+    RACK_LOOK.store(t.rack, Ordering::Relaxed);
+    let rgba = t.accent.to_rgb();
+    let hex = ((rgba.r * 255.).round() as u32) << 16
+        | ((rgba.g * 255.).round() as u32) << 8
+        | (rgba.b * 255.).round() as u32;
+    ACCENT.store(hex, Ordering::Relaxed);
+}
+
+/// Whether the Server rack look is on.
+pub fn rack_look() -> bool {
+    RACK_LOOK.load(Ordering::Relaxed)
+}
+
+/// The current accent as `0xRRGGBB`.
+pub fn accent_hex() -> u32 {
+    ACCENT.load(Ordering::Relaxed)
 }
 
 fn c(hex: u32) -> Hsla {
@@ -52,6 +83,7 @@ impl Theme {
             warn: c(0xFFB224),
             danger: c(0xFF6369),
             glow: 1.,
+            rack: true,
         }
     }
 
@@ -70,6 +102,47 @@ impl Theme {
             warn: c(0xB98900),
             danger: c(0xE5484D),
             glow: 1.,
+            rack: true,
+        }
+    }
+
+    /// Clean look, dark: graphite surfaces, a calm blue accent, no glow.
+    pub fn clean_dark() -> Self {
+        Self {
+            mode: Mode::Dark,
+            void: c(0x0F1115),
+            panel: c(0x171A1F),
+            glass_line: ca(0xFFFFFF17),
+            ink: c(0xE6E8EC),
+            muted: c(0x9BA3AE),
+            faint: c(0x6B7380),
+            accent: c(0x4C8DFF),
+            accent_soft: ca(0x4C8DFF24),
+            ok: c(0x34C77B),
+            warn: c(0xF2A93B),
+            danger: c(0xF2555A),
+            glow: 0.,
+            rack: false,
+        }
+    }
+
+    /// Clean look, light: cool grey page, white panels.
+    pub fn clean_light() -> Self {
+        Self {
+            mode: Mode::Light,
+            void: c(0xF4F5F7),
+            panel: c(0xFFFFFF),
+            glass_line: ca(0x0F172A1A),
+            ink: c(0x111827),
+            muted: c(0x4B5563),
+            faint: c(0x8B93A1),
+            accent: c(0x2563EB),
+            accent_soft: ca(0x2563EB1A),
+            ok: c(0x15803D),
+            warn: c(0xB45309),
+            danger: c(0xDC2626),
+            glow: 0.,
+            rack: false,
         }
     }
 }

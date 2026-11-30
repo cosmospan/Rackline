@@ -299,7 +299,7 @@ impl Rackline {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.ink)
-                            .child("Rack"),
+                            .child(if t.rack { "Rack" } else { "Servers" }),
                     )
                     .child(
                         div()
