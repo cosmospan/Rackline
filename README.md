@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/brand/banner-light.png">
-  <img alt="Rackline. Every server you run, in one native app. Find what's risky. Fix it without locking yourself out." src="docs/brand/banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/brand/rackline-banner-light.png">
+  <img alt="Rackline. Every server you run, in one native app. Find what's risky. Fix it without locking yourself out." src="docs/brand/rackline-banner-dark.png">
 </picture>
 
 <p align="center">
