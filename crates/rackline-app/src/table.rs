@@ -311,10 +311,7 @@ impl Rackline {
                 "Fleet health",
                 verdict.to_string(),
                 15.,
-                format!(
-                    "Average score of {n} server{}",
-                    if n == 1 { "" } else { "s" }
-                ),
+                format!("Average of {n} server{}", if n == 1 { "" } else { "s" }),
             ));
 
         div()

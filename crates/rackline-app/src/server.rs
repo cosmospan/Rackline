@@ -8,6 +8,7 @@ use gpui_kit::*;
 use rackline_core::Severity;
 use rackline_ssh::stats::{human_bytes, human_uptime};
 
+use crate::field::FieldId;
 use crate::fleet::{Scan, Unit};
 use crate::live::{Link, Live, HISTORY};
 use crate::rack::{c, glow, recess, sev_color, shadow, stripes, RACK_U};
@@ -127,11 +128,16 @@ pub fn glass(t: &Theme) -> Div {
 }
 
 pub fn eyebrow(t: &Theme, s: impl Into<SharedString>) -> Div {
+    let s: SharedString = s.into();
     div()
-        .text_size(px(10.))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(if t.rack { 10. } else { 11.5 }))
+        .font_weight(if t.rack {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::SEMIBOLD
+        })
         .text_color(t.muted)
-        .child(s.into())
+        .child(crate::theme::caps(t, &s))
 }
 
 /// Button variants, one look across the app: solid fills, a 1 px border,
@@ -592,10 +598,10 @@ pub fn gauge(
                 .gap(px(2.))
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(px(if t.rack { 10.5 } else { 12. }))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(t.muted)
-                        .child(label),
+                        .child(crate::theme::caps(t, label)),
                 )
                 .child(
                     div()
@@ -1190,12 +1196,105 @@ impl Rackline {
                 .map(|u| led_hex(u.status()))
                 .collect()
         };
+        let query = if t.rack {
+            String::new()
+        } else {
+            self.fields[&FieldId::RackFilter]
+                .as_str()
+                .trim()
+                .to_lowercase()
+        };
+        let matches = |u: &Unit| {
+            query.is_empty()
+                || u.server.name.to_lowercase().contains(&query)
+                || u.server.host.to_lowercase().contains(&query)
+                || u.server
+                    .label
+                    .as_ref()
+                    .is_some_and(|l| l.to_lowercase().contains(&query))
+        };
+        let mut shown = 0usize;
         let mut list = div().flex().flex_col();
         for group in ["Production", "Staging", "Personal"] {
             let members: Vec<usize> = (0..n)
-                .filter(|&i| group_of(&self.fleet[i]) == group)
+                .filter(|&i| group_of(&self.fleet[i]) == group && matches(&self.fleet[i]))
                 .collect();
             if members.is_empty() {
+                continue;
+            }
+            shown += members.len();
+            if !t.rack {
+                let folded = self.collapsed.contains(group) && query.is_empty();
+                let alerts = members
+                    .iter()
+                    .filter(|&&i| {
+                        !matches!(self.fleet[i].scan, Scan::Pending)
+                            && self.fleet[i].status() != Severity::Info
+                    })
+                    .count();
+                list = list
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("grp-{group}")))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .mt(px(10.))
+                            .mb(px(2.))
+                            .h(px(26.))
+                            .px(px(6.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(t.glass_line))
+                            .child(icon(
+                                if folded {
+                                    "chevron-right"
+                                } else {
+                                    "chevron-down"
+                                },
+                                12.,
+                                t.faint,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.muted)
+                                    .child(group),
+                            )
+                            .when(alerts > 0 && folded, |d| {
+                                d.child(div().size(px(6.)).rounded_full().bg(t.warn))
+                            })
+                            .child(
+                                div()
+                                    .min_w(px(20.))
+                                    .px(px(6.))
+                                    .rounded_full()
+                                    .bg(t.glass_line)
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.muted)
+                                    .child(members.len().to_string()),
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if !this.collapsed.remove(group) {
+                                    this.collapsed.insert(group);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .when(!folded, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .children(members.into_iter().map(|i| self.blade(i, cx))),
+                        )
+                    });
                 continue;
             }
             let mut codes: Vec<String> = members
@@ -1279,7 +1378,21 @@ impl Rackline {
                                 format!("{n} servers · {} regions", regions.len())
                             }),
                     )
-                    .child(icon("plus", 15., t.muted)),
+                    .child(
+                        div()
+                            .id("side-plus")
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(t.glass_line))
+                            .child(icon("plus", 15., t.muted))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.start_add(window, cx)
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -1319,20 +1432,32 @@ impl Rackline {
                     .items_center()
                     .gap(px(8.))
                     .child(icon("search", 13., t.faint))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(11.))
-                            .text_color(t.faint)
-                            .child("Filter servers"),
-                    )
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(px(10.))
-                            .text_color(t.faint)
-                            .child("/"),
-                    ),
+                    .map(|d| {
+                        if t.rack {
+                            d.child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(11.))
+                                    .text_color(t.faint)
+                                    .child("Filter servers"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(px(10.))
+                                    .text_color(t.faint)
+                                    .child("/"),
+                            )
+                        } else {
+                            d.child(
+                                self.input(FieldId::RackFilter, false, 12., window, cx)
+                                    .flex_1()
+                                    .h_full()
+                                    .flex()
+                                    .items_center(),
+                            )
+                        }
+                    }),
             )
             .when(t.rack, |d| {
                 d.child(
@@ -1399,11 +1524,28 @@ impl Rackline {
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(list)
+                    .when(!t.rack && shown == 0 && n > 0, |d| {
+                        d.child(
+                            div()
+                                .py(px(24.))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(icon("search", 18., t.faint))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(t.muted)
+                                        .child("No servers match"),
+                                ),
+                        )
+                    })
                     .when(self.screen == Screen::Terminal, |d| {
                         d.child(self.snippets(cx))
                             .child(self.tunnels_section(window, cx))
                     })
-                    .when(used < RACK_U, |d| {
+                    .when(used < RACK_U && t.rack, |d| {
                         d.child(
                             div()
                                 .id("side-add")
@@ -1534,7 +1676,7 @@ impl Rackline {
                             .text_size(px(9.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.muted)
-                            .child("SNIPPETS"),
+                            .child(crate::theme::caps(&t, "SNIPPETS")),
                     )
                     .child(div().flex_1().h(px(1.)).bg(linear_gradient(
                         90.,
@@ -2049,6 +2191,18 @@ impl Rackline {
                     d.hover(move |d| d.bg(t.glass_line))
                 }
             })
+            .when(active, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(10.))
+                        .bottom(px(10.))
+                        .w(px(3.))
+                        .rounded_full()
+                        .bg(t.accent),
+                )
+            })
             .child(div().flex_none().size(px(8.)).rounded_full().bg(col))
             .child(
                 div()
@@ -2076,8 +2230,16 @@ impl Rackline {
             .child(
                 div()
                     .flex_none()
+                    .min_w(px(30.))
+                    .h(px(20.))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .bg(col.opacity(0.12))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .font_family(MONO)
-                    .text_size(px(12.))
+                    .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(col)
                     .child(match u.scan {
@@ -3344,7 +3506,11 @@ impl Rackline {
                             .border_t_2()
                             .border_l_1()
                             .border_r_1()
-                            .border_color(c(AMBER).opacity(0.7))
+                            .border_color(if t.rack {
+                                c(AMBER).opacity(0.7)
+                            } else {
+                                t.glass_line
+                            })
                     })
                     .child(div().size(px(6.)).rounded_full().bg(dot))
                     .child(
@@ -3402,10 +3568,10 @@ impl Rackline {
         let home_rel = |p: &str| p.to_string();
         let section = |label: &'static str| {
             div()
-                .text_size(px(9.5))
+                .text_size(px(if t.rack { 9.5 } else { 11.5 }))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.muted)
-                .child(label)
+                .child(crate::theme::caps(&t, label))
         };
 
         let mut files = div().flex().flex_col().gap(px(2.));

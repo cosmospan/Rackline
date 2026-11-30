@@ -1089,10 +1089,10 @@ fn row(t: &Theme, title: &str, sub: &str, right: impl IntoElement) -> Div {
 fn section(t: &Theme, s: &'static str) -> Div {
     div()
         .pb(px(8.))
-        .text_size(px(10.5))
+        .text_size(px(if t.rack { 10.5 } else { 12. }))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.muted)
-        .child(s)
+        .child(crate::theme::caps(t, s))
 }
 
 fn note(t: &Theme, s: &'static str) -> Div {

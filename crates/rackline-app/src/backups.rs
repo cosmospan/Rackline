@@ -855,7 +855,10 @@ impl Rackline {
                                     .text_size(px(11.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(t.muted)
-                                    .child("READ-ONLY AUDIT · NOTHING WAS CHANGED ON ANY SERVER"),
+                                    .child(crate::theme::caps(
+                                        &t,
+                                        "READ-ONLY AUDIT · NOTHING WAS CHANGED ON ANY SERVER",
+                                    )),
                             ),
                     )
                     .child(
@@ -925,14 +928,19 @@ impl Rackline {
         let cols = [150., 116., 82., 112., 96.];
         let th = |s: &'static str, w: Option<f32>| {
             div()
-                .font_family(MONO)
-                .text_size(px(9.5))
+                .when(t.rack, |d| d.font_family(MONO))
+                .text_size(px(if t.rack { 9.5 } else { 11. }))
+                .font_weight(if t.rack {
+                    FontWeight::NORMAL
+                } else {
+                    FontWeight::MEDIUM
+                })
                 .text_color(t.faint)
                 .map(|d| match w {
                     Some(w) => d.w(px(w)).flex_none(),
                     None => d.flex_1(),
                 })
-                .child(s)
+                .child(crate::theme::caps(&t, s))
         };
         let dash = || div().text_color(t.faint).child("–");
         let dup = |r: &Row| rows.iter().filter(|o| o.ds.name == r.ds.name).count() > 1;
@@ -1181,7 +1189,7 @@ impl Rackline {
                             .text_size(px(10.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.muted)
-                            .child("EVERY DATABASE AND VOLUME WE FOUND"),
+                            .child(crate::theme::caps(&t, "EVERY DATABASE AND VOLUME WE FOUND")),
                     )
                     .child(
                         div()
@@ -1269,7 +1277,7 @@ impl Rackline {
                                         .text_size(px(10.))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(t.muted)
-                                        .child("LAST 14 NIGHTS · READ FROM DUMP FILES"),
+                                        .child(crate::theme::caps(&t, "LAST 14 NIGHTS · READ FROM DUMP FILES")),
                                 )
                                 .child(
                                     div()
@@ -1455,7 +1463,7 @@ impl Rackline {
                     .text_size(px(10.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.muted)
-                    .child("BLAST RADIUS"),
+                    .child(crate::theme::caps(&t, "BLAST RADIUS")),
             )
             .child(
                 div()

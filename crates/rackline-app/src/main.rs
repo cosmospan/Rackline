@@ -133,6 +133,8 @@ pub struct Rackline {
     hint_up: bool,
     /// Rack or table on the servers screen; `None` follows the look.
     rack_view: Option<bool>,
+    /// Server groups folded shut in the Clean sidebar.
+    collapsed: std::collections::HashSet<&'static str>,
 }
 
 const RAIL: &[&str] = &[
@@ -268,6 +270,7 @@ impl Rackline {
             hint_dismissed: vec![],
             hint_up: false,
             rack_view: None,
+            collapsed: Default::default(),
         };
         Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
@@ -700,7 +703,7 @@ impl Rackline {
                             .text_size(px(10.))
                             .text_color(t.muted)
                             .child(led(t.ok, 6.))
-                            .child(self.scan_line()),
+                            .child(crate::theme::caps(&t, &self.scan_line())),
                     )
                     .child(
                         div()

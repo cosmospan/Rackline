@@ -20,11 +20,16 @@ impl Rackline {
             .flat_map(|u| u.assessment.findings.iter())
             .filter(|f| f.severity == Severity::Critical)
             .count();
+        let no_backup = self
+            .fleet
+            .iter()
+            .filter(|u| u.facts.backups == rackline_core::Backups::None)
+            .count();
         let item = |id: &'static str,
                     ic: &'static str,
                     label: &'static str,
                     target: Screen,
-                    badge: Option<usize>,
+                    badge: Option<(usize, Hsla)>,
                     cx: &mut Context<Self>| {
             let on = self.screen == target;
             div()
@@ -56,15 +61,15 @@ impl Rackline {
                         .text_color(if on { t.ink } else { t.muted })
                         .child(label),
                 )
-                .when_some(badge.filter(|n| *n > 0), |d, n| {
+                .when_some(badge.filter(|(n, _)| *n > 0), |d, (n, col)| {
                     d.child(
                         div()
                             .px(px(6.))
                             .rounded_full()
-                            .bg(t.danger.opacity(0.14))
+                            .bg(col.opacity(0.14))
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.danger)
+                            .text_color(col)
                             .child(n.to_string()),
                     )
                 })
@@ -91,7 +96,7 @@ impl Rackline {
                 "shield-half",
                 "Findings",
                 Screen::Security,
-                Some(critical),
+                Some((critical, t.danger)),
                 cx,
             ))
             .child(item(
@@ -99,7 +104,7 @@ impl Rackline {
                 "database-backup",
                 "Backups",
                 Screen::Backups,
-                None,
+                Some((no_backup, t.warn)),
                 cx,
             ))
             .child(item(
@@ -203,7 +208,7 @@ impl Rackline {
             (_, Severity::Warning) => (format!("Score {} · Warning", u.assessment.score), t.warn),
             (_, Severity::Info) => (format!("Score {} · Healthy", u.assessment.score), t.ok),
         };
-        let mut where_ = vec![group_of(u).to_string()];
+        let mut where_ = Vec::new();
         if let Some(l) = &u.server.label {
             where_.push(l.clone());
         }
@@ -257,10 +262,27 @@ impl Rackline {
                             .min_w_0()
                             .child(
                                 div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
                                     .text_size(px(12.))
                                     .text_color(t.muted)
-                                    .truncate()
-                                    .child(where_.join(" · ")),
+                                    .child(
+                                        div()
+                                            .id("crumb-overview")
+                                            .cursor_pointer()
+                                            .hover(move |d| d.text_color(t.accent))
+                                            .child("Overview")
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, w, cx| {
+                                                    this.go(Screen::Rack, w, cx)
+                                                },
+                                            )),
+                                    )
+                                    .child(icon("chevron-right", 12., t.faint))
+                                    .child(group_of(u))
+                                    .child(icon("chevron-right", 12., t.faint))
+                                    .child(div().text_color(t.ink).child(u.server.name.clone())),
                             )
                             .child(
                                 div()
@@ -292,6 +314,15 @@ impl Rackline {
                                             .text_color(col)
                                             .child(div().size(px(6.)).rounded_full().bg(col))
                                             .child(label),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .font_family(MONO)
+                                            .text_size(px(11.5))
+                                            .text_color(t.faint)
+                                            .truncate()
+                                            .child(where_.join(" · ")),
                                     ),
                             ),
                     )

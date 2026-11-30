@@ -146,3 +146,58 @@ impl Theme {
         }
     }
 }
+
+/// Small labels: SHOUTED in the Rack look, sentence case in Clean.
+/// Only all-caps text is changed; acronyms stay upper case.
+pub fn caps(t: &Theme, s: &str) -> String {
+    if t.rack || s.chars().any(|c| c.is_lowercase()) {
+        return s.to_string();
+    }
+    const KEEP: &[&str] = &[
+        "SSH", "CPU", "IP", "DNS", "TLS", "UFW", "AI", "API", "URL", "HTTP", "HTTPS", "TCP", "UDP",
+        "U", "OS", "ID",
+    ];
+    let mut out = String::with_capacity(s.len());
+    let mut first = true;
+    for (k, word) in s.split(' ').enumerate() {
+        if k > 0 {
+            out.push(' ');
+        }
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
+        if KEEP.contains(&bare) || bare.is_empty() {
+            out.push_str(word);
+            if !bare.is_empty() {
+                first = false;
+            }
+            continue;
+        }
+        let lower = word.to_lowercase();
+        if first {
+            let mut ch = lower.chars();
+            if let Some(f) = ch.next() {
+                out.extend(f.to_uppercase());
+                out.push_str(ch.as_str());
+            }
+            first = false;
+        } else {
+            out.push_str(&lower);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod caps_tests {
+    use super::*;
+
+    #[test]
+    fn sentence_case_only_in_clean() {
+        let clean = Theme::clean_dark();
+        assert_eq!(caps(&clean, "MEMORY IN USE"), "Memory in use");
+        assert_eq!(caps(&clean, "SSH KEYS · 3 SERVERS"), "SSH keys · 3 servers");
+        assert_eq!(caps(&clean, "Already mixed"), "Already mixed");
+        let mut rack = Theme::clean_dark();
+        rack.rack = true;
+        assert_eq!(caps(&rack, "MEMORY IN USE"), "MEMORY IN USE");
+    }
+}

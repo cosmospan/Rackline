@@ -256,10 +256,10 @@ impl Rackline {
                 .px(px(4.))
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(px(if t.rack { 9.5 } else { 11.5 }))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(col)
-                        .child(label),
+                        .child(crate::theme::caps(&t, label)),
                 )
                 .child(div().flex_1().h(px(1.)).bg(t.glass_line))
                 .child(
@@ -352,7 +352,7 @@ impl Rackline {
                                     .text_size(px(10.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(t.muted)
-                                    .child("FLEET SCORE"),
+                                    .child(crate::theme::caps(&t, "FLEET SCORE")),
                             )
                             .child(
                                 div()
@@ -622,7 +622,10 @@ impl Rackline {
                             .text_size(px(10.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.muted)
-                            .child(format!("{total} CHECKS · {n} SERVERS")),
+                            .child(crate::theme::caps(
+                                &t,
+                                &format!("{total} CHECKS · {n} SERVERS"),
+                            )),
                     )
                     .child(
                         div()
@@ -829,7 +832,7 @@ impl Rackline {
                             .text_size(px(10.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.muted)
-                            .child("FINDINGS"),
+                            .child(crate::theme::caps(&t, "FINDINGS")),
                     )
                     .child(pill(&t, t.danger, format!("{crit} critical")))
                     .child(pill(&t, c(0xFFB224), format!("{warn} warnings"))),
@@ -903,7 +906,10 @@ impl Rackline {
                                     .text_size(px(10.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(t.muted)
-                                    .child(format!("SECURITY · SCANNED {ago}")),
+                                    .child(crate::theme::caps(
+                                        &t,
+                                        &format!("SECURITY · SCANNED {ago}"),
+                                    )),
                             )
                             .child(
                                 div()
