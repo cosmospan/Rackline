@@ -142,7 +142,8 @@ Get the latest build for macOS, Windows or Linux from [Releases](https://github.
 ```sh
 git clone https://github.com/cosmospan/Rackline && cd Rackline
 cargo run -p rackline                        # the app
-RACKLINE_THEME=light cargo run -p rackline   # in Daylight
+RACKLINE_THEME=light cargo run -p rackline   # in light mode
+RACKLINE_LOOK=rack cargo run -p rackline     # the Server rack look
 cargo test --workspace                       # 99 tests
 RACKLINE_DEMO=1 cargo run -p rackline        # a demo rack, nothing saved
 ```

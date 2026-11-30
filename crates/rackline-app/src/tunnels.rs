@@ -256,7 +256,7 @@ impl Rackline {
                             .text_size(px(9.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.muted)
-                            .child("TUNNELS"),
+                            .child(crate::theme::caps(&t, "TUNNELS")),
                     )
                     .child(div().flex_1().h(px(1.)).bg(t.glass_line))
                     .child(

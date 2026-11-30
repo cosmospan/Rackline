@@ -86,6 +86,16 @@ pub enum ThemePref {
     System,
 }
 
+/// The overall look, picked under Settings → Personalisation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Look {
+    /// Flat, neutral, table-first. The default.
+    #[default]
+    Clean,
+    /// The hardware rack: faceplates, LEDs, amber glow.
+    Rack,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Glow {
     #[default]
@@ -97,6 +107,7 @@ pub enum Glow {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub look: Look,
     pub theme: ThemePref,
     /// Index into [`ACCENTS`].
     pub accent: usize,
@@ -115,6 +126,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            look: Look::Clean,
             theme: ThemePref::Dark,
             accent: 0,
             compact: false,

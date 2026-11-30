@@ -10,7 +10,7 @@ use crate::live;
 use crate::pins::toggle;
 use crate::rack::c;
 use crate::server::{glass, glow_button, side_panel};
-use crate::store::{self, Glow, ThemePref, ACCENTS};
+use crate::store::{self, Glow, Look, ThemePref, ACCENTS};
 use crate::theme::{Mode, Theme, MONO};
 use crate::{icon, Rackline, Screen};
 
@@ -29,7 +29,7 @@ pub enum SettingsTab {
 
 const TABS: [(SettingsTab, &str, &str); 8] = [
     (SettingsTab::General, "General", "sliders-horizontal"),
-    (SettingsTab::Appearance, "Appearance", "palette"),
+    (SettingsTab::Appearance, "Personalisation", "palette"),
     (SettingsTab::Terminal, "Terminal", "square-terminal"),
     (SettingsTab::Keys, "Keys & YubiKey", "key"),
     (SettingsTab::Vault, "Vault & lock", "lock"),
@@ -100,20 +100,26 @@ impl Rackline {
                 ThemePref::System => self.system_mode,
             }
         };
-        let mut t = match mode {
-            Mode::Light => Theme::light(),
-            Mode::Dark => Theme::dark(),
+        let rack = s.look == Look::Rack;
+        let mut t = match (rack, mode) {
+            (true, Mode::Light) => Theme::light(),
+            (true, Mode::Dark) => Theme::dark(),
+            (false, Mode::Light) => Theme::clean_light(),
+            (false, Mode::Dark) => Theme::clean_dark(),
         };
         let a = c(ACCENTS[s.accent.min(ACCENTS.len() - 1)]);
         if s.accent != 0 {
             t.accent = a;
             t.accent_soft = a.opacity(0.12);
-            t.warn = c(ACCENTS[0]);
+            if rack {
+                t.warn = c(ACCENTS[0]);
+            }
         }
-        t.glow = match s.glow {
-            Glow::Full => 1.,
-            Glow::Subtle => 0.5,
-            Glow::Off => 0.,
+        // Glow belongs to the rack look; the Clean look is always flat.
+        t.glow = match (rack, s.glow) {
+            (false, _) | (_, Glow::Off) => 0.,
+            (_, Glow::Full) => 1.,
+            (_, Glow::Subtle) => 0.5,
         };
         self.theme = t;
     }
@@ -318,9 +324,9 @@ impl Rackline {
         let (title, sub): (&str, String) = match self.settings_tab {
             SettingsTab::General => ("General", "Where things live and what Rackline is doing.".into()),
             SettingsTab::Appearance => (
-                "Appearance",
+                "Personalisation",
                 format!(
-                    "Pick how Rackline looks. Switch any time from the sun and moon in the title bar, or press {}.",
+                    "Pick a look, then light or dark. Switch light and dark any time from the title bar, or press {}.",
                     keys_label("l", true)
                 ),
             ),
@@ -381,8 +387,50 @@ impl Rackline {
                     .mb(px(14.))
                     .child(sub),
             )
+            .when(!t.rack, |d| d.child(self.settings_tabs(cx)))
             .child(body)
             .into_any_element()
+    }
+
+    /// Clean look: the settings sections as tabs across the page.
+    fn settings_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(22.))
+            .mb(px(18.))
+            .border_b_1()
+            .border_color(t.glass_line)
+            .children(TABS.iter().map(|(tab, label, _)| {
+                let on = self.settings_tab == *tab;
+                let tab = *tab;
+                div()
+                    .id(SharedString::from(format!("stab-{label}")))
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .border_b_2()
+                    .border_color(if on {
+                        t.accent
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .text_size(px(13.))
+                    .font_weight(if on {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if on { t.ink } else { t.muted })
+                    .cursor_pointer()
+                    .child(*label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.settings_tab = tab;
+                        this.pw_msg = None;
+                        cx.notify();
+                    }))
+            }))
     }
 
     // ------------------------------------------------------------- pages
@@ -427,7 +475,7 @@ impl Rackline {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .child(theme_preview(kind).h(px(130.)).w_full())
+                .child(theme_preview(kind, t.rack).h(px(130.)).w_full())
                 .child(
                     div()
                         .flex()
@@ -465,11 +513,90 @@ impl Rackline {
                 cx,
             ));
 
+        let look = s.look;
+        let look_card = |id: &'static str,
+                         kind: Look,
+                         label: &'static str,
+                         sub: &'static str,
+                         cx: &mut Context<Self>| {
+            let on = look == kind;
+            div()
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .p(px(10.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(if on {
+                    t.accent.opacity(0.8)
+                } else {
+                    t.glass_line
+                })
+                .bg(t.panel)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.rack_view = None;
+                    this.change_settings(cx, |s| s.look = kind)
+                }))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    look_preview(kind == Look::Rack, t.mode == Mode::Dark)
+                        .h(px(110.))
+                        .w_full(),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(9.))
+                        .px(px(2.))
+                        .child(div().pt(px(2.)).child(radio(&t, on)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(t.ink)
+                                        .child(label),
+                                )
+                                .child(div().text_size(px(12.)).text_color(t.muted).child(sub)),
+                        ),
+                )
+        };
+        let looks = div()
+            .flex()
+            .gap(px(14.))
+            .child(look_card(
+                "look-clean",
+                Look::Clean,
+                "Clean",
+                "Flat panels, a server table and a calm blue accent. The default.",
+                cx,
+            ))
+            .child(look_card(
+                "look-rack",
+                Look::Rack,
+                "Server rack",
+                "Your servers as hardware: faceplates, LEDs and amber glow.",
+                cx,
+            ));
+
         let swatches = div()
             .flex()
             .gap(px(10.))
             .children(ACCENTS.iter().enumerate().map(|(i, hex)| {
                 let on = s.accent == i;
+                // The first swatch is each look's own accent.
+                let hex = if i == 0 && s.look == Look::Clean {
+                    &CLEAN_ACCENT
+                } else {
+                    hex
+                };
                 div()
                     .id(SharedString::from(format!("accent-{i}")))
                     .size(px(28.))
@@ -495,6 +622,10 @@ impl Rackline {
         div()
             .flex()
             .flex_col()
+            .child(section(&t, "LOOK"))
+            .child(looks)
+            .child(div().h(px(10.)))
+            .child(section(&t, "MODE"))
             .child(cards)
             .child(div().h(px(14.)))
             .child(row(
@@ -540,25 +671,27 @@ impl Rackline {
                     }))
                     .child(toggle(&t, follows, false)),
             ))
-            .child(row(
-                &t,
-                "Glow and motion",
-                "Turn off for a flat look, low-power mode or screen sharing.",
-                segmented(
+            .when(s.look == Look::Rack, |d| {
+                d.child(row(
                     &t,
-                    "glow",
-                    &[
-                        ("Full", glow == Glow::Full),
-                        ("Subtle", glow == Glow::Subtle),
-                        ("Off", glow == Glow::Off),
-                    ],
-                    cx,
-                    |this, i, cx| {
-                        let g = [Glow::Full, Glow::Subtle, Glow::Off][i];
-                        this.change_settings(cx, |s| s.glow = g)
-                    },
-                ),
-            ))
+                    "Glow and motion",
+                    "Turn off for a flat look, low-power mode or screen sharing.",
+                    segmented(
+                        &t,
+                        "glow",
+                        &[
+                            ("Full", glow == Glow::Full),
+                            ("Subtle", glow == Glow::Subtle),
+                            ("Off", glow == Glow::Off),
+                        ],
+                        cx,
+                        |this, i, cx| {
+                            let g = [Glow::Full, Glow::Subtle, Glow::Off][i];
+                            this.change_settings(cx, |s| s.glow = g)
+                        },
+                    ),
+                ))
+            })
             .child(row(
                 &t,
                 "Terminal font",
@@ -956,10 +1089,10 @@ fn row(t: &Theme, title: &str, sub: &str, right: impl IntoElement) -> Div {
 fn section(t: &Theme, s: &'static str) -> Div {
     div()
         .pb(px(8.))
-        .text_size(px(10.5))
+        .text_size(px(if t.rack { 10.5 } else { 12. }))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.muted)
-        .child(s)
+        .child(crate::theme::caps(t, s))
 }
 
 fn note(t: &Theme, s: &'static str) -> Div {
@@ -1118,8 +1251,95 @@ fn font_control(t: &Theme, fpx: f32, cx: &mut Context<Rackline>) -> Div {
         )
 }
 
+const CLEAN_ACCENT: u32 = 0x3B82F6;
+
+/// A small picture of each look: a table for Clean, rack units for Server rack.
+fn look_preview(rack: bool, dark: bool) -> Div {
+    let (bg, row_bg, line, ink, faint) = match (rack, dark) {
+        (false, true) => (0x0F1115, 0x171A1F, 0x262B33, 0xC9CED6, 0x4B5260),
+        (false, false) => (0xF4F5F7, 0xFFFFFF, 0xE5E7EB, 0x374151, 0xC4C9D1),
+        (true, _) => (0x0B0D0E, 0x16191B, 0x060708, 0xE7ECEC, 0x3A4247),
+    };
+    let dots = [0xF2555A, 0xF2A93B, 0x34C77B, 0x34C77B];
+    let mut list = div().flex().flex_col().gap(px(if rack { 4. } else { 0. }));
+    for (k, dot) in dots.iter().enumerate() {
+        let r = div()
+            .h(px(if rack { 20. } else { 22. }))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(7.));
+        let r = if rack {
+            r.rounded(px(3.))
+                .bg(c(row_bg))
+                .border_1()
+                .border_color(c(line))
+                .child(div().size(px(4.)).rounded_full().bg(c(0x3A4247)))
+                .child(div().size(px(6.)).rounded_full().bg(c(*dot)))
+                .child(
+                    div()
+                        .w(px(40.))
+                        .h(px(5.))
+                        .rounded(px(2.))
+                        .bg(c(ink))
+                        .opacity(0.8),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .w(px(34.))
+                        .h(px(12.))
+                        .rounded(px(2.))
+                        .bg(c(0x0A0C0D))
+                        .border_1()
+                        .border_color(c(*dot).opacity(0.5)),
+                )
+                .child(div().size(px(4.)).rounded_full().bg(c(0x3A4247)))
+        } else {
+            r.when(k > 0, |d| d.border_t_1().border_color(c(line)))
+                .child(div().size(px(6.)).rounded_full().bg(c(*dot)))
+                .child(
+                    div()
+                        .w(px(44.))
+                        .h(px(5.))
+                        .rounded(px(2.))
+                        .bg(c(ink))
+                        .opacity(0.8),
+                )
+                .child(div().flex_1())
+                .child(div().w(px(22.)).h(px(4.)).rounded(px(2.)).bg(c(faint)))
+                .child(div().w(px(22.)).h(px(4.)).rounded(px(2.)).bg(c(faint)))
+                .child(
+                    div()
+                        .w(px(14.))
+                        .h(px(5.))
+                        .rounded(px(2.))
+                        .bg(c(*dot))
+                        .opacity(0.8),
+                )
+        };
+        list = list.child(r);
+    }
+    div()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .bg(c(bg))
+        .p(px(10.))
+        .child(if rack {
+            list
+        } else {
+            div()
+                .rounded(px(5.))
+                .bg(c(row_bg))
+                .border_1()
+                .border_color(c(line))
+                .overflow_hidden()
+                .child(list)
+        })
+}
+
 /// A small picture of the app in each theme.
-fn theme_preview(kind: ThemePref) -> Div {
+fn theme_preview(kind: ThemePref, rack: bool) -> Div {
     div()
         .relative()
         .rounded(px(9.))
@@ -1133,7 +1353,30 @@ fn theme_preview(kind: ThemePref) -> Div {
                     let wd = f32::from(b.size.width);
                     let h = f32::from(b.size.height);
                     let paint = |w: &mut Window, dark: bool| {
-                        let (bg, side, line, card, bar) = if dark {
+                        let accent = if !rack {
+                            c(if dark { 0x4C8DFF } else { 0x2563EB })
+                        } else {
+                            c(0xFFB224)
+                        };
+                        let (bg, side, line, card, bar) = if !rack {
+                            if dark {
+                                (
+                                    c(0x0F1115),
+                                    c(0x171A1F),
+                                    c(0x2A2F37),
+                                    c(0x171A1F),
+                                    c(0xE6E8EC),
+                                )
+                            } else {
+                                (
+                                    c(0xF4F5F7),
+                                    c(0xFFFFFF),
+                                    c(0xE5E7EB),
+                                    c(0xFFFFFF),
+                                    c(0x111827),
+                                )
+                            }
+                        } else if dark {
                             (
                                 c(0x0B0D0E),
                                 c(0x111416),
@@ -1161,15 +1404,8 @@ fn theme_preview(kind: ThemePref) -> Div {
                                 size(px(wd * 0.2 - 12.), px(8.)),
                             );
                             w.paint_quad(
-                                fill(
-                                    r,
-                                    if k == 0 {
-                                        c(0xFFB224).opacity(0.35)
-                                    } else {
-                                        line
-                                    },
-                                )
-                                .corner_radii(px(3.)),
+                                fill(r, if k == 0 { accent.opacity(0.35) } else { line })
+                                    .corner_radii(px(3.)),
                             );
                         }
                         let x0 = ox + 8. + wd * 0.2 + 12.;
@@ -1191,7 +1427,7 @@ fn theme_preview(kind: ThemePref) -> Div {
                             fill(main, card)
                                 .corner_radii(px(5.))
                                 .border_widths(px(1.))
-                                .border_color(c(0xFFB224).opacity(0.55)),
+                                .border_color(accent.opacity(0.55)),
                         );
                         let col = Bounds::new(
                             point(px(x0 + wd * 0.48 + 10.), px(oy + 28.)),
@@ -1214,7 +1450,7 @@ fn theme_preview(kind: ThemePref) -> Div {
                             p.line_to(point(px(ox + wd * 0.38), px(oy + h)));
                             p.close();
                             if let Ok(path) = p.build() {
-                                w.paint_path(path, c(0x0E1012));
+                                w.paint_path(path, c(if rack { 0x0E1012 } else { 0x0F1115 }));
                             }
                         }
                     }

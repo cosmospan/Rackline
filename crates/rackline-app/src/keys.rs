@@ -643,10 +643,10 @@ impl Rackline {
                 .pt(px(16.))
                 .pb(px(6.))
                 .px(px(4.))
-                .text_size(px(9.5))
+                .text_size(px(if t.rack { 9.5 } else { 11.5 }))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(col)
-                .child(label)
+                .child(crate::theme::caps(&t, label))
         };
         let row = |g: &KeyGroup, cx: &mut Context<Self>| {
             let on = sel.as_deref() == Some(g.fp.as_str());
@@ -1219,10 +1219,15 @@ impl Rackline {
         // Table.
         let th = |s: &'static str| {
             div()
-                .font_family(MONO)
-                .text_size(px(9.5))
+                .when(t.rack, |d| d.font_family(MONO))
+                .text_size(px(if t.rack { 9.5 } else { 11. }))
+                .font_weight(if t.rack {
+                    FontWeight::NORMAL
+                } else {
+                    FontWeight::MEDIUM
+                })
                 .text_color(t.faint)
-                .child(s)
+                .child(crate::theme::caps(&t, s))
         };
         let cols = [150., 100., 110.];
         let table_rows = targets.iter().enumerate().map(|(i, x)| {

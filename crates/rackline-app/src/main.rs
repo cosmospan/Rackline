@@ -22,9 +22,11 @@ mod security;
 mod server;
 mod settings;
 mod store;
+mod table;
 mod term;
 mod theme;
 mod tunnels;
+mod workspace;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -129,6 +131,10 @@ pub struct Rackline {
     hint_dismissed: Vec<String>,
     /// The suggestion bar was showing last frame; the terminal leaves room.
     hint_up: bool,
+    /// Rack or table on the servers screen; `None` follows the look.
+    rack_view: Option<bool>,
+    /// Server groups folded shut in the Clean sidebar.
+    collapsed: std::collections::HashSet<&'static str>,
 }
 
 const RAIL: &[&str] = &[
@@ -263,6 +269,8 @@ impl Rackline {
             tunnel_msg: None,
             hint_dismissed: vec![],
             hint_up: false,
+            rack_view: None,
+            collapsed: Default::default(),
         };
         Self::start_autolock(cx);
         // Scan every real server once, read-only, in the background.
@@ -290,6 +298,9 @@ impl Rackline {
         }
         if mode.as_deref() == Some("light") {
             this.data.settings.theme = ThemePref::Light;
+        }
+        if std::env::var("RACKLINE_LOOK").is_ok_and(|v| v == "rack") {
+            this.data.settings.look = store::Look::Rack;
         }
         this.apply_settings();
         this
@@ -464,11 +475,17 @@ impl Rackline {
             .py(px(14.))
             .border_r_1()
             .border_color(t.glass_line)
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(hsla(0., 0., 1., 0.02), 0.),
-                linear_color_stop(hsla(0., 0., 1., 0.), 1.),
-            ))
+            .map(|d| {
+                if t.rack {
+                    d.bg(linear_gradient(
+                        180.,
+                        linear_color_stop(hsla(0., 0., 1., 0.02), 0.),
+                        linear_color_stop(hsla(0., 0., 1., 0.), 1.),
+                    ))
+                } else {
+                    d.bg(t.panel)
+                }
+            })
             .children(RAIL.iter().enumerate().map(|(i, name)| {
                 let target = match i {
                     0 => Some(Screen::Rack),
@@ -497,9 +514,13 @@ impl Rackline {
                     .when(on && !dark, |d| {
                         // Daylight: a solid tinted tile, no glow to smear on a light rail.
                         d.bg(t.accent_soft)
-                            .border_color(t.accent.opacity(0.45))
+                            .border_color(if t.rack {
+                                t.accent.opacity(0.45)
+                            } else {
+                                hsla(0., 0., 0., 0.)
+                            })
                             .shadow(vec![BoxShadow {
-                                color: rack::c(0xFF8A3D).opacity(0.18),
+                                color: rack::c(0xFF8A3D).opacity(if t.rack { 0.18 } else { 0. }),
                                 offset: point(px(0.), px(1.)),
                                 blur_radius: px(4.),
                                 spread_radius: px(0.),
@@ -516,7 +537,19 @@ impl Rackline {
                                     .bg(t.accent),
                             )
                     })
-                    .when(on && dark, |d| {
+                    .when(on && dark && !t.rack, |d| {
+                        d.bg(t.accent_soft).child(
+                            div()
+                                .absolute()
+                                .left(px(-12.))
+                                .top(px(10.))
+                                .bottom(px(10.))
+                                .w(px(3.))
+                                .rounded_r(px(3.))
+                                .bg(t.accent),
+                        )
+                    })
+                    .when(on && dark && t.rack, |d| {
                         // Night shift: a solid tinted tile and the amber edge marker.
                         d.bg(rack::c(0xF5A524).opacity(0.14))
                             .border_color(rack::c(0xF5A524).opacity(0.45))
@@ -542,7 +575,8 @@ impl Rackline {
                         name,
                         18.,
                         match (on, dark) {
-                            (true, true) => rack::c(0xFFD27A),
+                            (true, true) if t.rack => rack::c(0xFFD27A),
+                            (true, true) => t.accent,
                             (true, false) => t.accent,
                             _ => t.muted,
                         },
@@ -557,9 +591,9 @@ impl Rackline {
                                 .rounded_full()
                                 .bg(rack::c(0xFF6369))
                                 .border_2()
-                                .border_color(t.void)
+                                .border_color(if t.rack { t.void } else { t.panel })
                                 .shadow(vec![BoxShadow {
-                                    color: rack::c(0xFF6369),
+                                    color: rack::c(0xFF6369).opacity(t.glow),
                                     offset: point(px(0.), px(0.)),
                                     blur_radius: px(8.),
                                     spread_radius: px(0.),
@@ -669,18 +703,44 @@ impl Rackline {
                             .text_size(px(10.))
                             .text_color(t.muted)
                             .child(led(t.ok, 6.))
-                            .child(self.scan_line()),
+                            .child(crate::theme::caps(&t, &self.scan_line())),
                     )
                     .child(
                         div()
-                            .text_size(px(42.))
-                            .line_height(px(42.))
+                            .text_size(px(if t.rack { 42. } else { 28. }))
+                            .line_height(px(if t.rack { 42. } else { 34. }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.ink)
-                            .child("Your rack"),
+                            .child(if t.rack { "Your rack" } else { "Overview" }),
                     ),
             )
-            .child(
+            .child({
+                let rack_on = self.showing_rack();
+                let opt = |id: &'static str, ic: &'static str, label: &'static str, on: bool| {
+                    div()
+                        .id(id)
+                        .h(px(26.))
+                        .px(px(12.))
+                        .rounded(px(7.))
+                        .border_1()
+                        .border_color(hsla(0., 0., 0., 0.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .cursor_pointer()
+                        .map(|d| {
+                            if on {
+                                d.bg(t.accent_soft)
+                                    .border_color(t.accent.opacity(0.35))
+                                    .text_color(t.ink)
+                            } else {
+                                d.text_color(t.muted).hover(|d| d.text_color(t.ink))
+                            }
+                        })
+                        .child(icon(ic, 13., if on { t.accent } else { t.muted }))
+                        .child(label)
+                };
                 div()
                     .flex()
                     .p(px(3.))
@@ -688,34 +748,22 @@ impl Rackline {
                     .border_1()
                     .border_color(t.glass_line)
                     .child(
-                        div()
-                            .h(px(26.))
-                            .px(px(12.))
-                            .rounded(px(7.))
-                            .bg(t.accent_soft)
-                            .border_1()
-                            .border_color(t.accent.opacity(0.35))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(px(12.))
-                            .text_color(t.ink)
-                            .child(icon("server", 13., t.accent))
-                            .child("Rack"),
+                        opt("view-table", "rows-3", "Table", !rack_on).on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.rack_view = Some(false);
+                                cx.notify();
+                            },
+                        )),
                     )
                     .child(
-                        div()
-                            .h(px(26.))
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(px(12.))
-                            .text_color(t.muted)
-                            .child(icon("rows-3", 13., t.muted))
-                            .child("Table"),
-                    ),
-            )
+                        opt("view-rack", "server", "Rack", rack_on).on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.rack_view = Some(true);
+                                cx.notify();
+                            },
+                        )),
+                    )
+            })
             .child(
                 div()
                     .h(px(34.))
@@ -723,7 +771,11 @@ impl Rackline {
                     .rounded(px(9.))
                     .border_1()
                     .border_color(t.glass_line)
-                    .bg(hsla(0., 0., 0., 0.25))
+                    .bg(if t.rack {
+                        hsla(0., 0., 0., 0.25)
+                    } else {
+                        t.panel
+                    })
                     .flex()
                     .items_center()
                     .gap(px(7.))
@@ -752,6 +804,11 @@ impl Rackline {
                     b
                 }
             })
+    }
+
+    /// Whether the servers screen shows the rack cabinet or the table.
+    pub fn showing_rack(&self) -> bool {
+        self.rack_view.unwrap_or(self.theme.rack)
     }
 
     /// Top rack unit number of each server, counting down from the top.
@@ -1087,6 +1144,9 @@ impl Rackline {
             .count();
         let light = t.mode == Mode::Light;
         let card = |border: Hsla| {
+            if !t.rack {
+                return server::glass(&t).border_color(border);
+            }
             div()
                 .rounded(px(14.))
                 .when(!light, |d| {
@@ -1116,129 +1176,181 @@ impl Rackline {
             .flex_col()
             .gap(px(10.))
             .child(
-                card(col.opacity(0.35))
-                    .bg(linear_gradient(
+                card(if t.rack {
+                    col.opacity(0.35)
+                } else {
+                    t.glass_line
+                })
+                .when(!t.rack, |d| {
+                    d.overflow_hidden().child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(3.))
+                            .bg(col),
+                    )
+                })
+                .when(t.rack, |d| {
+                    d.bg(linear_gradient(
                         180.,
                         linear_color_stop(col.opacity(0.07), 0.),
                         linear_color_stop(hsla(0., 0., 1., 0.012), 0.4),
                     ))
-                    .px(px(16.))
-                    .pt(px(14.))
-                    .pb(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(9.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if u.status() == Severity::Critical {
-                                        soft_red
-                                    } else {
-                                        col
-                                    })
-                                    .child(format!("PULLED OUT · U{u_no}")),
-                            )
-                            .child(
-                                div()
-                                    .font_family(MONO)
-                                    .text_size(px(9.5))
-                                    .text_color(t.faint)
-                                    .child(
-                                        u.server
-                                            .label
-                                            .clone()
-                                            .unwrap_or_else(|| u.server.host.clone()),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(10.))
-                            .mt(px(6.))
-                            .mb(px(10.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(22.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.ink)
-                                    .child(u.server.name.clone()),
-                            )
-                            .child(
+                })
+                .px(px(16.))
+                .pt(px(14.))
+                .pb(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(9.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if u.status() == Severity::Critical {
+                                    soft_red
+                                } else {
+                                    col
+                                })
+                                .child(if t.rack {
+                                    format!("PULLED OUT · U{u_no}")
+                                } else {
+                                    "SELECTED SERVER".to_string()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_size(px(9.5))
+                                .text_color(t.faint)
+                                .child(
+                                    u.server
+                                        .label
+                                        .clone()
+                                        .unwrap_or_else(|| u.server.host.clone()),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(10.))
+                        .mt(px(6.))
+                        .mb(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.ink)
+                                .child(u.server.name.clone()),
+                        )
+                        .child({
+                            let score = match u.scan {
+                                fleet::Scan::Pending | fleet::Scan::Failed(_) => None,
+                                _ => Some(u.assessment.score),
+                            };
+                            let label = score.map_or("--".to_string(), |s| s.to_string());
+                            if t.rack {
                                 div()
                                     .font_family(MONO)
                                     .text_size(px(24.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(col)
-                                    .child(match u.scan {
-                                        fleet::Scan::Pending | fleet::Scan::Failed(_) => {
-                                            "--".to_string()
-                                        }
-                                        _ => u.assessment.score.to_string(),
-                                    }),
-                            ),
-                    )
-                    .when_some(failed, |d, why| d.child(kv("Connection", why, t.danger)))
-                    .when(u.scan == fleet::Scan::Pending, |d| {
-                        d.child(kv("Connection", "scanning, read-only".into(), t.muted))
-                    })
-                    .child(kv("TLS cert", cert.0, cert.1))
-                    .child(kv("Last login", login.0, login.1))
-                    .child(kv("Open ports", ports.0, ports.1))
-                    .child(kv("Backups", backups.0, backups.1))
-                    .child(kv("Updates", updates.0, updates.1))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .pt(px(10.))
-                            .pb(px(9.))
-                            .border_t_1()
-                            .border_color(t.glass_line)
-                            .child(
+                                    .child(label)
+                            } else {
                                 div()
-                                    .id("open-server")
-                                    .h(px(28.))
-                                    .px(px(12.))
-                                    .rounded(px(7.))
-                                    .bg(hsla(0., 0., 1., 0.06))
-                                    .border_1()
-                                    .border_color(t.glass_line)
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(12.))
-                                    .text_color(t.ink)
-                                    .cursor_pointer()
-                                    .child("Open server")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
-                                        this.go(Screen::Dashboard, w, cx)
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("open-terminal")
-                                    .h(px(28.))
-                                    .px(px(12.))
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(12.))
-                                    .text_color(t.muted)
-                                    .cursor_pointer()
-                                    .hover(|d| d.text_color(t.ink))
-                                    .child("Terminal")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
-                                        this.go(Screen::Terminal, w, cx)
-                                    })),
-                            ),
-                    ),
+                                    .relative()
+                                    .flex_none()
+                                    .self_center()
+                                    .size(px(46.))
+                                    .child(
+                                        server::ring(
+                                            score.unwrap_or(0) as f32 / 100.,
+                                            col,
+                                            col,
+                                            t.glass_line,
+                                            4.,
+                                        )
+                                        .size_full(),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .font_family(MONO)
+                                            .text_size(px(14.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(col)
+                                            .child(label),
+                                    )
+                            }
+                        }),
+                )
+                .when_some(failed, |d, why| d.child(kv("Connection", why, t.danger)))
+                .when(u.scan == fleet::Scan::Pending, |d| {
+                    d.child(kv("Connection", "scanning, read-only".into(), t.muted))
+                })
+                .child(kv("TLS cert", cert.0, cert.1))
+                .child(kv("Last login", login.0, login.1))
+                .child(kv("Open ports", ports.0, ports.1))
+                .child(kv("Backups", backups.0, backups.1))
+                .child(kv("Updates", updates.0, updates.1))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .pt(px(10.))
+                        .pb(px(9.))
+                        .border_t_1()
+                        .border_color(t.glass_line)
+                        .child(
+                            div()
+                                .id("open-server")
+                                .h(px(28.))
+                                .px(px(12.))
+                                .rounded(px(7.))
+                                .bg(hsla(0., 0., 1., 0.06))
+                                .border_1()
+                                .border_color(t.glass_line)
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .text_color(t.ink)
+                                .cursor_pointer()
+                                .child("Open server")
+                                .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                                    this.go(Screen::Dashboard, w, cx)
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("open-terminal")
+                                .h(px(28.))
+                                .px(px(12.))
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .text_color(t.muted)
+                                .cursor_pointer()
+                                .hover(|d| d.text_color(t.ink))
+                                .child("Terminal")
+                                .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                                    this.go(Screen::Terminal, w, cx)
+                                })),
+                        ),
+                ),
             )
             .child(action(
                 "package-check",
@@ -1265,60 +1377,62 @@ impl Rackline {
                     )
                 },
             ))
-            .child(
-                card(t.glass_line)
-                    .flex_1()
-                    .px(px(16.))
-                    .py(px(11.))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .mb(px(6.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(9.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(t.muted)
-                                    .child("READING THE FRONT PANEL"),
-                            )
-                            .child(
-                                div()
-                                    .font_family(MONO)
-                                    .text_size(px(9.5))
-                                    .text_color(t.faint)
-                                    .child("click a box to pull it out"),
-                            ),
-                    )
-                    .child(legend(
-                        lamp(0x3DD68C, 7., 7., 3.5),
-                        "Power ring",
-                        "health: ok · warn · down",
-                    ))
-                    .child(legend(
-                        lamp(0x6CC4FF, 7., 7., 2.),
-                        "Locate",
-                        "blue = selected box",
-                    ))
-                    .child(legend(
-                        lamp(0xFFB224, 7., 7., 3.5),
-                        "Drive LEDs",
-                        "activity · fault",
-                    ))
-                    .child(legend(
-                        lamp(0x3DD68C, 12., 4., 1.),
-                        "Meters",
-                        "CPU · disk · RAM, 10% a bar",
-                    ))
-                    .child(legend(
-                        lamp(0xFF6369, 7., 7., 2.),
-                        "Red port",
-                        "open to the internet",
-                    )),
-            )
+            .when(t.rack, |d| {
+                d.child(
+                    card(t.glass_line)
+                        .flex_1()
+                        .px(px(16.))
+                        .py(px(11.))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .mb(px(6.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(9.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(t.muted)
+                                        .child("READING THE FRONT PANEL"),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(px(9.5))
+                                        .text_color(t.faint)
+                                        .child("click a box to pull it out"),
+                                ),
+                        )
+                        .child(legend(
+                            lamp(0x3DD68C, 7., 7., 3.5),
+                            "Power ring",
+                            "health: ok · warn · down",
+                        ))
+                        .child(legend(
+                            lamp(0x6CC4FF, 7., 7., 2.),
+                            "Locate",
+                            "blue = selected box",
+                        ))
+                        .child(legend(
+                            lamp(0xFFB224, 7., 7., 3.5),
+                            "Drive LEDs",
+                            "activity · fault",
+                        ))
+                        .child(legend(
+                            lamp(0x3DD68C, 12., 4., 1.),
+                            "Meters",
+                            "CPU · disk · RAM, 10% a bar",
+                        ))
+                        .child(legend(
+                            lamp(0xFF6369, 7., 7., 2.),
+                            "Red port",
+                            "open to the internet",
+                        )),
+                )
+            })
             .into_any_element()
     }
 }
@@ -1334,6 +1448,7 @@ impl Render for Rackline {
             self.apply_settings();
         }
         rack::set_daylight(self.theme.mode == Mode::Light);
+        theme::set_current(&self.theme);
         let body = match self.phase {
             gate::Phase::Locked => self.lock_screen(window, cx),
             gate::Phase::Welcome => self.welcome_screen(window, cx),
@@ -1392,26 +1507,41 @@ impl Rackline {
                 .flex_col()
                 .gap(px(14.))
                 .child(self.header(cx))
+                .when(!self.showing_rack() && !self.fleet.is_empty(), |d| {
+                    d.child(self.fleet_summary())
+                })
                 .child(
                     div()
                         .flex()
                         .gap(px(20.))
                         .items_start()
-                        .child(self.cabinet(cx))
-                        .child(
-                            // The pulled-out server's card slides in beside the rack.
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .child(self.inspector(cx))
-                                .with_animation(
-                                    SharedString::from(format!("insp-{}", self.selected)),
-                                    Animation::new(std::time::Duration::from_millis(260))
-                                        .with_easing(ease_out_quint()),
-                                    |d, k| d.opacity(k).ml(px((1. - k) * 18.)),
-                                ),
-                        ),
+                        .child(if self.showing_rack() {
+                            self.cabinet(cx).into_any_element()
+                        } else {
+                            self.fleet_table(cx)
+                        })
+                        .when(self.showing_rack() || t.rack, |d| {
+                            d.child(
+                                // The pulled-out server's card slides in beside the rack.
+                                div()
+                                    .map(|d| {
+                                        if self.showing_rack() {
+                                            d.flex_1()
+                                        } else {
+                                            d.w(px(340.)).flex_none()
+                                        }
+                                    })
+                                    .min_w_0()
+                                    .flex()
+                                    .child(self.inspector(cx))
+                                    .with_animation(
+                                        SharedString::from(format!("insp-{}", self.selected)),
+                                        Animation::new(std::time::Duration::from_millis(260))
+                                            .with_easing(ease_out_quint()),
+                                        |d, k| d.opacity(k).ml(px((1. - k) * 18.)),
+                                    ),
+                            )
+                        }),
                 )
                 .into_any_element(),
             Screen::Dashboard => self.dashboard(window, cx).into_any_element(),
@@ -1424,7 +1554,15 @@ impl Rackline {
             Screen::Settings => self.settings_screen(window, cx),
             Screen::Agent => self.agent_screen(window, cx),
         };
+        let clean = !t.rack;
+        // Clean: one sidebar everywhere (places, servers, vault), with the
+        // Keys and Agent panels beside it where those screens need them.
+        // Wide, dense screens keep the slim icon rail instead.
+        let wide = matches!(self.screen, Screen::Backups | Screen::Keys | Screen::Agent);
+        let workspace: Option<AnyElement> =
+            (clean && !wide).then(|| self.rack_sidebar(window, cx).into_any_element());
         let sidebar: Option<AnyElement> = match self.screen {
+            _ if clean && !matches!(self.screen, Screen::Keys | Screen::Agent) => None,
             Screen::Dashboard | Screen::Terminal | Screen::Files => {
                 Some(self.rack_sidebar(window, cx).into_any_element())
             }
@@ -1436,7 +1574,14 @@ impl Rackline {
             Screen::Agent => Some(self.agent_sidebar(window, cx)),
             _ => None,
         };
-        let with_sidebar = self.screen != Screen::Rack;
+        let with_sidebar = self.screen != Screen::Rack || clean;
+        let server_tabs = clean
+            && !self.fleet.is_empty()
+            && matches!(
+                self.screen,
+                Screen::Dashboard | Screen::Terminal | Screen::Files
+            );
+        let ws_header = server_tabs.then(|| self.workspace_header(cx).into_any_element());
         let (pad_x, pad_t, pad_b) = if with_sidebar {
             (26., 22., 20.)
         } else {
@@ -1452,7 +1597,14 @@ impl Rackline {
             .text_color(t.ink)
             .overflow_hidden()
             // The warm light from the design: an amber bloom up top, a cool one low right.
-            .when(t.mode == Mode::Dark, |d| {
+            .when(t.mode == Mode::Dark && !t.rack, |d| {
+                d.child(
+                    server::bloom(t.accent.opacity(0.07), 900.)
+                        .left(px(420.))
+                        .top(px(-420.)),
+                )
+            })
+            .when(t.mode == Mode::Dark && t.rack, |d| {
                 d.child(
                     server::bloom(rack::c(0xFF8A3D).opacity(0.16), 760.)
                         .left(px(560.))
@@ -1475,7 +1627,8 @@ impl Rackline {
                     .flex_1()
                     .flex()
                     .min_h_0()
-                    .child(self.rail(cx))
+                    .when(!clean || wide, |d| d.child(self.rail(cx)))
+                    .children(workspace)
                     .children(sidebar)
                     .child(
                         div()
@@ -1486,6 +1639,7 @@ impl Rackline {
                             .pb(px(pad_b))
                             .flex()
                             .flex_col()
+                            .children(ws_header)
                             .child(
                                 // A short fade and rise each time the screen
                                 // (or the server on it) changes.
