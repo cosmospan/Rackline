@@ -440,7 +440,7 @@ pub fn side_panel(t: &Theme) -> Div {
     let dark = t.mode == Mode::Dark;
     div()
         .relative()
-        .w(px(272.))
+        .w(px(if t.rack { 272. } else { 248. }))
         .flex_none()
         .h_full()
         .border_r_1()
@@ -462,8 +462,8 @@ pub fn side_panel(t: &Theme) -> Div {
         })
         .pt(px(14.))
         .pb(px(14.))
-        .pl(px(22.))
-        .pr(px(20.))
+        .pl(px(if t.rack { 22. } else { 12. }))
+        .pr(px(if t.rack { 20. } else { 12. }))
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -1253,6 +1253,7 @@ impl Rackline {
         let agent = std::env::var_os("SSH_AUTH_SOCK").is_some_and(|s| !s.is_empty());
 
         side_panel(&t)
+            .when(!t.rack, |d| d.child(self.workspace_nav(cx)))
             .child(
                 div()
                     .flex()
@@ -1333,62 +1334,64 @@ impl Rackline {
                             .child("/"),
                     ),
             )
-            .child(
-                div()
-                    .id("all-servers")
-                    .h(px(36.))
-                    .mt(px(8.))
-                    .px(px(10.))
-                    .rounded(px(9.))
-                    .border_1()
-                    .border_color(hsla(0., 0., if dark { 1. } else { 0. }, 0.07))
-                    .bg(if !t.rack {
-                        t.panel
-                    } else if dark {
-                        c(0x111416)
-                    } else {
-                        c(0xFFFFFF)
-                    })
-                    .hover(move |d| {
-                        d.bg(if !t.rack {
-                            t.glass_line
+            .when(t.rack, |d| {
+                d.child(
+                    div()
+                        .id("all-servers")
+                        .h(px(36.))
+                        .mt(px(8.))
+                        .px(px(10.))
+                        .rounded(px(9.))
+                        .border_1()
+                        .border_color(hsla(0., 0., if dark { 1. } else { 0. }, 0.07))
+                        .bg(if !t.rack {
+                            t.panel
                         } else if dark {
-                            c(0x171B1E)
+                            c(0x111416)
                         } else {
-                            c(0xF6F3EE)
+                            c(0xFFFFFF)
                         })
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .cursor_pointer()
-                    .child(icon("rows-3", 14., t.muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.ink)
-                            .child("All servers"),
-                    )
-                    .child(
-                        div().flex().gap(px(3.)).children(
-                            worst
-                                .into_iter()
-                                .map(|h| div().size(px(6.)).rounded_full().bg(c(h))),
+                        .hover(move |d| {
+                            d.bg(if !t.rack {
+                                t.glass_line
+                            } else if dark {
+                                c(0x171B1E)
+                            } else {
+                                c(0xF6F3EE)
+                            })
+                        })
+                        .flex()
+                        .items_center()
+                        .gap(px(9.))
+                        .cursor_pointer()
+                        .child(icon("rows-3", 14., t.muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.ink)
+                                .child("All servers"),
+                        )
+                        .child(
+                            div().flex().gap(px(3.)).children(
+                                worst
+                                    .into_iter()
+                                    .map(|h| div().size(px(6.)).rounded_full().bg(c(h))),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_size(px(10.))
+                                .text_color(t.faint)
+                                .child(n.to_string()),
+                        )
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, w, cx| this.go(Screen::Rack, w, cx)),
                         ),
-                    )
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(px(10.))
-                            .text_color(t.faint)
-                            .child(n.to_string()),
-                    )
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, w, cx| this.go(Screen::Rack, w, cx)),
-                    ),
-            )
+                )
+            })
             .child(
                 div()
                     .id("rack-list")
@@ -1446,67 +1449,70 @@ impl Rackline {
                         )
                     }),
             )
-            .child({
-                let (col, title, sub) = if agent {
-                    (t.ok, "ssh-agent connected", "keys stay in the agent")
-                } else {
-                    (t.warn, "No ssh-agent", "using IdentityFile from ssh config")
-                };
-                div()
-                    .mt(px(12.))
-                    .rounded(px(12.))
-                    .px(px(12.))
-                    .py(px(10.))
-                    .map(|d| {
-                        if t.rack {
-                            d.bg(linear_gradient(
-                                135.,
-                                linear_color_stop(col.opacity(0.10), 0.),
-                                linear_color_stop(hsla(0., 0., 1., 0.02), 1.),
-                            ))
-                            .border_color(col.opacity(0.22))
-                        } else {
-                            d.bg(t.void).border_color(t.glass_line)
-                        }
-                    })
-                    .border_1()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(30.))
-                            .rounded(px(9.))
-                            .bg(if dark { c(0x0A0C0D) } else { c(0xFFFFFF) })
-                            .border_1()
-                            .border_color(hsla(0., 0., 0.5, 0.15))
-                            .shadow(vec![glow(col.opacity(0.5 * t.glow), 14.)])
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("key-round", 15., col)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(t.ink)
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .font_family(MONO)
-                                    .text_size(px(9.5))
-                                    .text_color(t.faint)
-                                    .truncate()
-                                    .child(sub),
-                            ),
-                    )
+            .when(!t.rack, |d| d.child(self.workspace_footer(cx)))
+            .when(t.rack, |d| {
+                d.child({
+                    let (col, title, sub) = if agent {
+                        (t.ok, "ssh-agent connected", "keys stay in the agent")
+                    } else {
+                        (t.warn, "No ssh-agent", "using IdentityFile from ssh config")
+                    };
+                    div()
+                        .mt(px(12.))
+                        .rounded(px(12.))
+                        .px(px(12.))
+                        .py(px(10.))
+                        .map(|d| {
+                            if t.rack {
+                                d.bg(linear_gradient(
+                                    135.,
+                                    linear_color_stop(col.opacity(0.10), 0.),
+                                    linear_color_stop(hsla(0., 0., 1., 0.02), 1.),
+                                ))
+                                .border_color(col.opacity(0.22))
+                            } else {
+                                d.bg(t.void).border_color(t.glass_line)
+                            }
+                        })
+                        .border_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(30.))
+                                .rounded(px(9.))
+                                .bg(if dark { c(0x0A0C0D) } else { c(0xFFFFFF) })
+                                .border_1()
+                                .border_color(hsla(0., 0., 0.5, 0.15))
+                                .shadow(vec![glow(col.opacity(0.5 * t.glow), 14.)])
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("key-round", 15., col)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(t.ink)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(px(9.5))
+                                        .text_color(t.faint)
+                                        .truncate()
+                                        .child(sub),
+                                ),
+                        )
+                })
             })
     }
 
@@ -2955,7 +2961,7 @@ impl Rackline {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(self.dash_header(cx))
+                    .when(t.rack, |d| d.child(self.dash_header(cx)))
                     .child(
                         div()
                             .id("dash-connect")
@@ -3008,7 +3014,7 @@ impl Rackline {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(self.dash_header(cx))
+            .when(t.rack, |d| d.child(self.dash_header(cx)))
             .children(self.dash_summary())
             .child(
                 div()

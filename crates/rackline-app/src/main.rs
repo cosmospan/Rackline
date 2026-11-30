@@ -26,6 +26,7 @@ mod table;
 mod term;
 mod theme;
 mod tunnels;
+mod workspace;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -707,7 +708,7 @@ impl Rackline {
                             .line_height(px(if t.rack { 42. } else { 34. }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.ink)
-                            .child(if t.rack { "Your rack" } else { "Servers" }),
+                            .child(if t.rack { "Your rack" } else { "Overview" }),
                     ),
             )
             .child({
@@ -1516,26 +1517,28 @@ impl Rackline {
                         } else {
                             self.fleet_table(cx)
                         })
-                        .child(
-                            // The pulled-out server's card slides in beside the rack.
-                            div()
-                                .map(|d| {
-                                    if self.showing_rack() {
-                                        d.flex_1()
-                                    } else {
-                                        d.w(px(340.)).flex_none()
-                                    }
-                                })
-                                .min_w_0()
-                                .flex()
-                                .child(self.inspector(cx))
-                                .with_animation(
-                                    SharedString::from(format!("insp-{}", self.selected)),
-                                    Animation::new(std::time::Duration::from_millis(260))
-                                        .with_easing(ease_out_quint()),
-                                    |d, k| d.opacity(k).ml(px((1. - k) * 18.)),
-                                ),
-                        ),
+                        .when(self.showing_rack() || t.rack, |d| {
+                            d.child(
+                                // The pulled-out server's card slides in beside the rack.
+                                div()
+                                    .map(|d| {
+                                        if self.showing_rack() {
+                                            d.flex_1()
+                                        } else {
+                                            d.w(px(340.)).flex_none()
+                                        }
+                                    })
+                                    .min_w_0()
+                                    .flex()
+                                    .child(self.inspector(cx))
+                                    .with_animation(
+                                        SharedString::from(format!("insp-{}", self.selected)),
+                                        Animation::new(std::time::Duration::from_millis(260))
+                                            .with_easing(ease_out_quint()),
+                                        |d, k| d.opacity(k).ml(px((1. - k) * 18.)),
+                                    ),
+                            )
+                        }),
                 )
                 .into_any_element(),
             Screen::Dashboard => self.dashboard(window, cx).into_any_element(),
@@ -1548,7 +1551,15 @@ impl Rackline {
             Screen::Settings => self.settings_screen(window, cx),
             Screen::Agent => self.agent_screen(window, cx),
         };
+        let clean = !t.rack;
+        // Clean: one sidebar everywhere (places, servers, vault), with the
+        // Keys and Agent panels beside it where those screens need them.
+        // Wide, dense screens keep the slim icon rail instead.
+        let wide = matches!(self.screen, Screen::Backups | Screen::Keys | Screen::Agent);
+        let workspace: Option<AnyElement> =
+            (clean && !wide).then(|| self.rack_sidebar(window, cx).into_any_element());
         let sidebar: Option<AnyElement> = match self.screen {
+            _ if clean && !matches!(self.screen, Screen::Keys | Screen::Agent) => None,
             Screen::Dashboard | Screen::Terminal | Screen::Files => {
                 Some(self.rack_sidebar(window, cx).into_any_element())
             }
@@ -1560,7 +1571,14 @@ impl Rackline {
             Screen::Agent => Some(self.agent_sidebar(window, cx)),
             _ => None,
         };
-        let with_sidebar = self.screen != Screen::Rack;
+        let with_sidebar = self.screen != Screen::Rack || clean;
+        let server_tabs = clean
+            && !self.fleet.is_empty()
+            && matches!(
+                self.screen,
+                Screen::Dashboard | Screen::Terminal | Screen::Files
+            );
+        let ws_header = server_tabs.then(|| self.workspace_header(cx).into_any_element());
         let (pad_x, pad_t, pad_b) = if with_sidebar {
             (26., 22., 20.)
         } else {
@@ -1606,7 +1624,8 @@ impl Rackline {
                     .flex_1()
                     .flex()
                     .min_h_0()
-                    .child(self.rail(cx))
+                    .when(!clean || wide, |d| d.child(self.rail(cx)))
+                    .children(workspace)
                     .children(sidebar)
                     .child(
                         div()
@@ -1617,6 +1636,7 @@ impl Rackline {
                             .pb(px(pad_b))
                             .flex()
                             .flex_col()
+                            .children(ws_header)
                             .child(
                                 // A short fade and rise each time the screen
                                 // (or the server on it) changes.

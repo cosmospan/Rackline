@@ -893,7 +893,7 @@ impl Rackline {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(self.server_header(cx));
+            .when(t.rack, |d| d.child(self.server_header(cx)));
         if let Some(n) = notice {
             return page.child(n);
         }

@@ -176,6 +176,8 @@ fn kpi_text(t: &Theme, label: &'static str, value: String, value_px: f32, sub: S
             div()
                 .text_size(px(value_px))
                 .line_height(px(value_px + 6.))
+                .whitespace_nowrap()
+                .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.ink)
                 .child(value),
@@ -308,7 +310,7 @@ impl Rackline {
                 &t,
                 "Fleet health",
                 verdict.to_string(),
-                17.,
+                15.,
                 format!(
                     "Average score of {n} server{}",
                     if n == 1 { "" } else { "s" }

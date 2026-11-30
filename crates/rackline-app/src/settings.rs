@@ -387,8 +387,50 @@ impl Rackline {
                     .mb(px(14.))
                     .child(sub),
             )
+            .when(!t.rack, |d| d.child(self.settings_tabs(cx)))
             .child(body)
             .into_any_element()
+    }
+
+    /// Clean look: the settings sections as tabs across the page.
+    fn settings_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(22.))
+            .mb(px(18.))
+            .border_b_1()
+            .border_color(t.glass_line)
+            .children(TABS.iter().map(|(tab, label, _)| {
+                let on = self.settings_tab == *tab;
+                let tab = *tab;
+                div()
+                    .id(SharedString::from(format!("stab-{label}")))
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .border_b_2()
+                    .border_color(if on {
+                        t.accent
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .text_size(px(13.))
+                    .font_weight(if on {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if on { t.ink } else { t.muted })
+                    .cursor_pointer()
+                    .child(*label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.settings_tab = tab;
+                        this.pw_msg = None;
+                        cx.notify();
+                    }))
+            }))
     }
 
     // ------------------------------------------------------------- pages
