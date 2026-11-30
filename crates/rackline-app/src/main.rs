@@ -1177,6 +1177,17 @@ impl Rackline {
                 } else {
                     t.glass_line
                 })
+                .when(!t.rack, |d| {
+                    d.overflow_hidden().child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(3.))
+                            .bg(col),
+                    )
+                })
                 .when(t.rack, |d| {
                     d.bg(linear_gradient(
                         180.,
@@ -1238,19 +1249,50 @@ impl Rackline {
                                 .text_color(t.ink)
                                 .child(u.server.name.clone()),
                         )
-                        .child(
-                            div()
-                                .font_family(MONO)
-                                .text_size(px(24.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(col)
-                                .child(match u.scan {
-                                    fleet::Scan::Pending | fleet::Scan::Failed(_) => {
-                                        "--".to_string()
-                                    }
-                                    _ => u.assessment.score.to_string(),
-                                }),
-                        ),
+                        .child({
+                            let score = match u.scan {
+                                fleet::Scan::Pending | fleet::Scan::Failed(_) => None,
+                                _ => Some(u.assessment.score),
+                            };
+                            let label = score.map_or("--".to_string(), |s| s.to_string());
+                            if t.rack {
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(px(24.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(col)
+                                    .child(label)
+                            } else {
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .self_center()
+                                    .size(px(46.))
+                                    .child(
+                                        server::ring(
+                                            score.unwrap_or(0) as f32 / 100.,
+                                            col,
+                                            col,
+                                            t.glass_line,
+                                            4.,
+                                        )
+                                        .size_full(),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .font_family(MONO)
+                                            .text_size(px(14.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(col)
+                                            .child(label),
+                                    )
+                            }
+                        }),
                 )
                 .when_some(failed, |d, why| d.child(kv("Connection", why, t.danger)))
                 .when(u.scan == fleet::Scan::Pending, |d| {
@@ -1461,6 +1503,9 @@ impl Rackline {
                 .flex_col()
                 .gap(px(14.))
                 .child(self.header(cx))
+                .when(!self.showing_rack() && !self.fleet.is_empty(), |d| {
+                    d.child(self.fleet_summary())
+                })
                 .child(
                     div()
                         .flex()
@@ -1531,6 +1576,13 @@ impl Rackline {
             .text_color(t.ink)
             .overflow_hidden()
             // The warm light from the design: an amber bloom up top, a cool one low right.
+            .when(t.mode == Mode::Dark && !t.rack, |d| {
+                d.child(
+                    server::bloom(t.accent.opacity(0.07), 900.)
+                        .left(px(420.))
+                        .top(px(-420.)),
+                )
+            })
             .when(t.mode == Mode::Dark && t.rack, |d| {
                 d.child(
                     server::bloom(rack::c(0xFF8A3D).opacity(0.16), 760.)
