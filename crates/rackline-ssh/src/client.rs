@@ -353,6 +353,7 @@ async fn authenticate(
             .collect(),
     };
     // Their public halves, read from the .pub files (no passphrase needed).
+    #[cfg_attr(not(unix), allow(unused_variables))]
     let wanted: Vec<PublicKey> = creds
         .key
         .iter()
@@ -395,7 +396,9 @@ async fn authenticate(
     };
     #[cfg(not(unix))]
     let (matched, others): (Vec<PublicKey>, Vec<PublicKey>) = (vec![], vec![]);
+    #[cfg_attr(not(unix), allow(unused_variables))]
     let agent_total = matched.len() + others.len();
+    #[cfg_attr(not(unix), allow(unused_variables, unused_mut))]
     let mut agent_offered = 0usize;
 
     macro_rules! give_up {
