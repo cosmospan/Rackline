@@ -1,74 +1,120 @@
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/brand/banner-light.png">
-  <img alt="Rackline. Every server you run, racked in one native app." src="docs/brand/banner-dark.png">
+  <img alt="Rackline. Every server you run, in one native app. Find what's risky. Fix it without locking yourself out." src="docs/brand/banner-dark.png">
 </picture>
 
 <p align="center">
+  <a href="https://github.com/cosmospan/Rackline/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cosmospan/Rackline?include_prereleases&label=release&color=3B82F6"></a>
   <a href="https://github.com/cosmospan/Rackline/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cosmospan/Rackline/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-FFB224">
-  <img alt="Rust" src="https://img.shields.io/badge/rust-stable-FF8A3D">
-  <img alt="unsafe forbidden" src="https://img.shields.io/badge/unsafe-forbidden-3DD68C">
-  <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-native-89959A">
+  <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-native-64748B">
+  <img alt="Rust" src="https://img.shields.io/badge/rust-stable-F97316">
+  <img alt="unsafe forbidden" src="https://img.shields.io/badge/unsafe-forbidden-22C55E">
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3B82F6">
 </p>
 
 <p align="center">
   <b>Rackline</b> is a native desktop app for developers and indie hackers who run their own VPSs.<br>
-  It shows each server as a unit in a rack, scores how exposed it is, and fixes the risky parts<br>
+  It puts every server in one sidebar, scores how exposed each one is, and fixes the risky parts<br>
   with every change previewed, reversible and impossible to lock you out.
 </p>
 
 <p align="center">
-  <a href="#see-it">See it</a> ·
-  <a href="#why-rackline">Why</a> ·
-  <a href="#security-model">Security model</a> ·
-  <a href="#status">Status</a> ·
-  <a href="#download">Download</a> ·
-  <a href="#build-and-run">Build</a>
+  <a href="https://github.com/cosmospan/Rackline/releases/latest"><b>Download for macOS, Windows or Linux</b></a>
+  &nbsp;·&nbsp; <a href="#tour">Tour</a>
+  &nbsp;·&nbsp; <a href="#features">Features</a>
+  &nbsp;·&nbsp; <a href="#security-model">Security model</a>
+  &nbsp;·&nbsp; <a href="#build-from-source">Build</a>
 </p>
 
 <br>
 
-## See it
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screens/overview-light.png">
+  <img alt="Rackline Overview: a sidebar of servers grouped into Production, Staging and Personal, four health tiles, and a fleet table with status, CPU, memory, disk, score and the top issue for each server" src="docs/screens/overview-dark.png">
+</picture>
 
-<p align="center">
-  <img src="docs/screens/rack.png" alt="The rack: every server is a faceplate with LEDs, meters and an LCD showing its score and worst problem">
-</p>
-<p align="center"><sub><b>Your rack.</b> Every server is a faceplate. The LCD shows its score and worst problem, red ports are open to the internet, and the riskiest box sits on top. Click one to pull it out.</sub></p>
+<p align="center"><sub><b>Overview.</b> Fleet health at a glance, the riskiest server on top, and one button to fix what's safe to fix. This image follows your GitHub theme.</sub></p>
+
+## What's new in 0.2
+
+**A new look called Clean.** One sidebar holds Overview, Findings, Backups, Keys & access and the AI agent, with your servers grouped by environment underneath. Every server opens in the same place, with **Overview**, **Terminal** and **Files** tabs. The original hardware rack is still there as a theme under **Settings → Personalisation**. See the [v0.2.0 release notes](docs/release-notes/v0.2.0.md).
+
+## Tour
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screens/set-the-pins.png" alt="Set the pins: hardening a new server as a pin-tumbler lock"></td>
-    <td width="50%"><img src="docs/screens/security.png" alt="Threat radar and a blocked host-key change"></td>
+    <td width="50%"><img src="docs/screens/server-light.png" alt="A server's overview: what's running and who can reach it, memory, disk, security score and live activity"></td>
+    <td width="50%"><img src="docs/screens/findings-dark.png" alt="Threat radar with every finding across the fleet and a Fix button for each"></td>
   </tr>
   <tr>
-    <td><sub><b>Set the pins.</b> Each fix lines up one pin on the shear line and shows the files it touches first. A second session stays open and everything undoes itself unless you confirm.</sub></td>
-    <td><sub><b>Threat radar.</b> Closer to the centre means worse. A changed host key blocks the connection and shows you both fingerprints before you decide.</sub></td>
+    <td><sub><b>Every server, one place.</b> What's running and who can reach it, memory, disk and score, a plain-language diagnosis, and live CPU and network. <b>Open terminal</b> and <b>Fix 8 issues</b> sit in the header.</sub></td>
+    <td><sub><b>Threat radar.</b> Every finding across the fleet, closer to the centre means worse. Each one has a fix, shown as exact commands before it runs.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screens/backups.png" alt="Backups audit with blast radius"></td>
-    <td><img src="docs/screens/terminal.png" alt="Terminal with hop chain and diagnosis"></td>
+    <td><img src="docs/screens/set-the-pins-light.png" alt="Set the pins: hardening a new server as a pin-tumbler lock"></td>
+    <td><img src="docs/screens/backups-dark.png" alt="Backups audit: every database and volume, last good copy, and the blast radius if one provider account is locked"></td>
   </tr>
   <tr>
-    <td><sub><b>Would you survive a bad day?</b> A read-only audit of every database and volume, plus the blast radius if one provider account gets locked.</sub></td>
-    <td><sub><b>Terminal.</b> A real session: the path from your laptop to the box with the host key check, a file browser over SFTP, and snippets that type without running.</sub></td>
+    <td><sub><b>Set the pins.</b> Harden a fresh VPS in about 90 seconds. Each fix lines up one pin and shows the files it touches first. A second session stays open and everything undoes itself unless you confirm.</sub></td>
+    <td><sub><b>Would you survive a bad day?</b> A read-only audit of every database and volume, plus what you'd lose if one provider account got locked tomorrow.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screens/keys.png" alt="Keys: who can reach which server"></td>
-    <td><img src="docs/screens/agent.png" alt="AI agent with a guarded seat"></td>
+    <td><img src="docs/screens/keys-light.png" alt="Keys: which key reaches which server, with a one-step revoke"></td>
+    <td><img src="docs/screens/agent-dark.png" alt="AI agent with a guarded seat: a plan of commands, read-only ones run, risky ones wait for approval"></td>
   </tr>
   <tr>
-    <td><sub><b>Keys.</b> See which key reaches which box and revoke one everywhere in a single step.</sub></td>
-    <td><sub><b>A guarded seat for AI.</b> Bring your own model. It sees one host, never your keys, and every command that changes something waits for your yes.</sub></td>
+    <td><sub><b>Keys &amp; access.</b> See which key reaches which box, and revoke one everywhere in a single step with a backup and a login check.</sub></td>
+    <td><sub><b>The agent drives. You hold the brake.</b> Bring your own model. It sees one host, never your keys, and anything that changes the server waits for your yes.</sub></td>
   </tr>
 </table>
 
-<p align="center">
-  <img src="docs/screens/daylight.png" alt="Server dashboard in the Daylight theme" width="85%">
-</p>
-<p align="center"><sub><b>Night shift and Daylight.</b> Switch from the title bar, or follow your system.</sub></p>
+### Light, dark, or match your system
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screens/server-dark.png" alt="Server page in dark mode"></td>
+    <td width="50%"><img src="docs/screens/personalisation-dark.png" alt="Settings, Personalisation: pick the Clean or Server rack look, then Night shift, Daylight or Match system"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Night shift and Daylight.</b> Switch from the title bar, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd>.</sub></td>
+    <td><sub><b>Settings → Personalisation.</b> Pick a look, a mode and an accent colour.</sub></td>
+  </tr>
+</table>
+
+### Prefer hardware? Turn on the Server rack look
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screens/rack-look-dark.png" alt="The Server rack look: every server is a 1U faceplate with LEDs, meters and an LCD showing its score and worst problem"></td>
+    <td width="50%"><img src="docs/screens/rack-look-server-light.png" alt="The Server rack look in Daylight, showing one server's dashboard"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>Every server becomes a 1U faceplate. The LCD shows its score and worst problem, red ports are open to the internet, and the riskiest box sits on top.</sub></td>
+  </tr>
+</table>
 
 > [!NOTE]
-> Every screenshot here is the real app. The terminal is a live session on a test server; the others use the built-in demo rack (`RACKLINE_DEMO=1`), so the servers and numbers are made up.
+> Every screenshot is the real app, captured from the built-in demo (`RACKLINE_DEMO=1`), so the servers and numbers are made up.
+
+## Download
+
+Grab the latest build from **[Releases](https://github.com/cosmospan/Rackline/releases/latest)**.
+
+| System | File |
+|---|---|
+| <img src="https://img.shields.io/badge/-macOS-000000?logo=apple&logoColor=white" alt=""> Apple silicon (M1 and later) | `Rackline-<version>-macos-apple-silicon.dmg` |
+| <img src="https://img.shields.io/badge/-macOS-000000?logo=apple&logoColor=white" alt=""> Intel | `Rackline-<version>-macos-intel.dmg` |
+| <img src="https://img.shields.io/badge/-Windows-0078D4?logo=windows&logoColor=white" alt=""> 10/11, x64 | `Rackline-<version>-windows-x64-setup.exe` or the portable `.zip` |
+| <img src="https://img.shields.io/badge/-Windows-0078D4?logo=windows&logoColor=white" alt=""> 11, ARM | `Rackline-<version>-windows-arm64-setup.exe` or the portable `.zip` |
+| <img src="https://img.shields.io/badge/-Linux-FCC624?logo=linux&logoColor=black" alt=""> Debian, Ubuntu | `rackline_<version>_amd64.deb` or `_arm64.deb` |
+| <img src="https://img.shields.io/badge/-Linux-FCC624?logo=linux&logoColor=black" alt=""> Other (glibc 2.35+) | `rackline-<version>-linux-x86_64.tar.gz` or `-aarch64.tar.gz` |
+
+A universal macOS `.dmg` that runs on both chips is there too. Check any download against `SHA256SUMS.txt`.
+
+> [!IMPORTANT]
+> The builds are **not code-signed yet**, so the first launch needs one extra click.
+> - **macOS:** right-click Rackline in Applications, choose **Open**, then **Open** again. Or run `xattr -dr com.apple.quarantine /Applications/Rackline.app`.
+> - **Windows:** if SmartScreen appears, click **More info**, then **Run anyway**.
 
 ## Why Rackline
 
@@ -76,13 +122,74 @@ If you run a handful of servers, the same things keep going wrong.
 
 | The pain | What Rackline does |
 |---|---|
-| Servers are scattered across Hetzner, DigitalOcean, AWS and others, and you lose track of what's where | One rack for all of them, imported from the `~/.ssh/config` you already have. No account and no cloud. |
+| Servers are scattered across Hetzner, DigitalOcean, AWS and others, and you lose track of what's where | One sidebar for all of them, grouped by environment and imported from the `~/.ssh/config` you already have. No account and no cloud. |
 | A fresh VPS ships with root login, passwords and every port open | **Set the pins** hardens it in about 90 seconds, and nothing can lock you out |
 | Backups fail silently, or live in the same account as the server | A read-only audit finds every database and asks whether the copy would survive |
 | Keys outlive the laptops and people that held them | See which key reaches which box, and revoke one everywhere |
 | "Was that host key change me, or someone in the middle?" | Strict by default. You see both fingerprints and decide. |
 | Monitoring tools want an agent on every box | Nothing is installed. One read-only SSH session per scan. |
 | AI on production feels like handing over root | A guarded seat with per-server rules, masked secrets and a kill switch |
+
+## Features
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h4>🗂️ Fleet</h4>
+      <ul>
+        <li>Sidebar grouped into Production, Staging and Personal, with a filter</li>
+        <li>Overview tiles and a fleet table, riskiest on top</li>
+        <li>Agentless read-only probe, scored 0 to 100</li>
+        <li>Import from <code>~/.ssh/config</code> and <code>known_hosts</code></li>
+      </ul>
+    </td>
+    <td width="33%" valign="top">
+      <h4>🛡️ Fix safely</h4>
+      <ul>
+        <li><b>Set the pins</b> hardening with a 60 s auto-undo</li>
+        <li>One-click fixes, shown as exact commands first</li>
+        <li>Revoke a key everywhere with a login check</li>
+        <li>Backup audit, nightly dumps and restore checks</li>
+      </ul>
+    </td>
+    <td width="33%" valign="top">
+      <h4>⌨️ Work on the box</h4>
+      <ul>
+        <li>Real terminal: xterm-256color, vim and top, scrollback, resize</li>
+        <li>SFTP files tab with safe downloads</li>
+        <li>Tunnels on 127.0.0.1 only</li>
+        <li>Snippets that type, never run</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h4>🤖 AI agent</h4>
+      <ul>
+        <li>Your model: an API key, a local model, or a Claude or ChatGPT subscription through the official CLI</li>
+        <li>Per-server rules and masked secrets</li>
+        <li><kbd>Esc</kbd> kills the step on the server</li>
+      </ul>
+    </td>
+    <td valign="top">
+      <h4>🔐 Vault</h4>
+      <ul>
+        <li>One local file, XChaCha20-Poly1305 and Argon2id</li>
+        <li>Auto-lock timer, master password change</li>
+        <li>ssh-agent, YubiKey and FIDO keys work</li>
+      </ul>
+    </td>
+    <td valign="top">
+      <h4>🎨 Make it yours</h4>
+      <ul>
+        <li>Clean or Server rack look</li>
+        <li>Night shift, Daylight or match system</li>
+        <li>Accent colour, terminal font, shortcuts</li>
+        <li>GPU-rendered with GPUI. No web view, no Electron.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
 ## Security model
 
@@ -98,54 +205,15 @@ Security is the first feature, not a settings page.
 - **Tunnels listen on 127.0.0.1 only** and close when the vault locks.
 - **Supply chain.** `cargo deny` checks advisories, licenses and sources on every push. `unsafe_code` is forbidden in every Rackline crate.
 
-## Status
-
-**Every screen in the design is built** and runs natively on macOS, Windows and Linux.
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/rack.png" alt="The native Rackline app, dark"></td>
-    <td width="50%"><img src="docs/rack-light.png" alt="The native Rackline app, light"></td>
-  </tr>
-  <tr><td colspan="2" align="center"><sub>The real app today, rendered by GPUI: no web view, no Electron.</sub></td></tr>
-</table>
-
-| | Feature | Where |
-|---|---|---|
-| ✅ | Rack home screen with faceplates, LCD scores, drive and NIC lights, pull-out inspector | `rackline-app` |
-| ✅ | Night shift and Daylight themes, switchable from the title bar | `rackline-app` |
-| ✅ | Agentless read-only probe over SSH, turned into findings and a 0–100 score | `rackline-ssh`, `rackline-core` |
-| ✅ | Strict known_hosts checking (unknown, changed, revoked) | `rackline-ssh` |
-| ✅ | ssh-agent and IdentityFile auth | `rackline-ssh` |
-| ✅ | `~/.ssh/config` and `known_hosts` import with OpenSSH semantics | `rackline-import` |
-| ✅ | Encrypted local vault | `rackline-vault` |
-| ✅ | Real servers from `~/.ssh/config` scanned live, with refusals shown on the rack | `rackline-app` |
-| ✅ | Server dashboard with live CPU, memory, disk and network, plus findings worst first | `rackline-app`, `rackline-ssh` |
-| ✅ | Terminal: xterm-256color PTY, alt screen (vim, top), scrollback, bracketed paste, resize | `rackline-app`, `rackline-ssh` |
-| ✅ | SFTP browser: hostile names refused, owner-only downloads, no silent overwrites, secrets flagged | `rackline-ssh` |
-| ✅ | Welcome and import, vault unlock, master password change | `rackline-app` |
-| ✅ | Add a server, check its host key, then **Set the pins** with a second-session check and 60 s auto-undo | `rackline-app` |
-| ✅ | Security radar with one-click fixes, each shown as exact commands first and undoable | `rackline-app` |
-| ✅ | Keys: who can get in where, and revoke a key everywhere with a backup and a login check | `rackline-ssh`, `rackline-app` |
-| ✅ | Backups: read-only audit of databases, jobs and dumps, a nightly dump on request, restore checks | `rackline-ssh`, `rackline-app` |
-| ✅ | AI agent seat: your model and key, your rules, masked secrets, Esc kills the step on the server | `rackline-app` |
-| ✅ | Terminal tunnels (`ssh -L`, 127.0.0.1 only) and a local suggestion bar that types, never runs | `rackline-app`, `rackline-ssh` |
-| ✅ | Settings: themes, accent, schedule, terminal font, lock timer, shortcuts | `rackline-app` |
-| ✅ | Guided connecting: sign in with a key, passphrase or password inline, compare a changed host key side by side | `rackline-ssh`, `rackline-app` |
-
-## Download
-
-Get the latest build for macOS, Windows or Linux from [Releases](https://github.com/cosmospan/Rackline/releases/latest). The builds are not code-signed yet, so the first launch needs one extra click; the release notes say how.
-
-## Build and run
+## Build from source
 
 ```sh
 git clone https://github.com/cosmospan/Rackline && cd Rackline
 cargo run -p rackline                        # the app
-RACKLINE_THEME=light cargo run -p rackline   # in light mode
+RACKLINE_DEMO=1 cargo run -p rackline        # a demo fleet, nothing saved
+RACKLINE_THEME=light cargo run -p rackline   # start in Daylight
 RACKLINE_LOOK=rack cargo run -p rackline     # the Server rack look
-cargo test --workspace                       # 99 tests
-RACKLINE_DEMO=1 cargo run -p rackline        # a demo rack, nothing saved
+cargo test --workspace                       # the test suite
 ```
 
 On Linux, install `libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev` first.
@@ -167,7 +235,7 @@ crates/
   rackline-ssh      agentless read-only probe over SSH (russh)
   rackline-app      the GPUI desktop app (binary: rackline)
 packaging/          icons, the macOS bundle, the Windows installer and the Linux .desktop file
-docs/               screens, brand and screenshots
+docs/               brand, screenshots and release notes
 ```
 
 </details>
@@ -180,4 +248,4 @@ docs/               screens, brand and screenshots
 
 Apache-2.0. See [LICENSE](LICENSE). The bundled Geist fonts are under the SIL Open Font License and the Lucide icons under the ISC license. Their license files sit next to them in `crates/rackline-app/assets/`.
 
-<p align="center"><br><img src="docs/brand/rackline-macos-256.png" width="72" alt=""></p>
+<p align="center"><br><img src="docs/brand/rackline-macos-256.png" width="72" alt=""><br><sub>Made for people who run their own servers.</sub></p>
