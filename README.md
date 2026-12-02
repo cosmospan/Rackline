@@ -23,6 +23,7 @@
   &nbsp;·&nbsp; <a href="#tour">Tour</a>
   &nbsp;·&nbsp; <a href="#features">Features</a>
   &nbsp;·&nbsp; <a href="#security-model">Security model</a>
+  &nbsp;·&nbsp; <a href="#roadmap">Roadmap</a>
   &nbsp;·&nbsp; <a href="#build-from-source">Build</a>
 </p>
 
@@ -196,7 +197,7 @@ If you run a handful of servers, the same things keep going wrong.
 Security is the first feature, not a settings page.
 
 - **Nothing on your servers.** There's no agent, daemon or cron job. The probe is one read-only script ([`probe.rs`](crates/rackline-ssh/src/probe.rs)), and a test fails the build if it ever contains `sudo`, a write redirect, `rm`, `chmod`, `curl` or `wget`.
-- **Nothing leaves your machine.** No account, no telemetry, no sync unless you turn it on.
+- **Nothing leaves your machine.** No account, no telemetry and no sync.
 - **Strict host keys.** Unknown, changed and revoked keys are refused, with the SHA256 fingerprint and a plain explanation. There is no "accept anything" switch.
 - **Your keys stay yours.** Rackline uses ssh-agent first (YubiKey/FIDO and password-manager agents work), then your `IdentityFile`. Private keys never enter the vault.
 - **Vault.** One local file sealed with XChaCha20-Poly1305 under a key from Argon2id (64 MiB, t=3). The header is authenticated, so tampering with the KDF parameters breaks decryption instead of weakening it. Weak parameters are refused. Writes are atomic with mode `0600`.
@@ -204,6 +205,44 @@ Security is the first feature, not a settings page.
 - **The AI agent is off by default.** You bring the endpoint and key (kept in the vault, sent only over HTTPS unless the model is on your computer). Rackline reads every proposed command itself: only provably read-only commands run on their own, anything else waits for your yes, and `sudo rm` can never be automatic. Passwords, tokens, URL credentials, private keys and password hashes are masked before output is shown or sent. Esc kills the step's whole process group on the server. Prompts, plans, commands and output go to a hash-chained audit log in the vault.
 - **Tunnels listen on 127.0.0.1 only** and close when the vault locks.
 - **Supply chain.** `cargo deny` checks advisories, licenses and sources on every push. `unsafe_code` is forbidden in every Rackline crate.
+
+## Release history
+
+| Version | What it brought |
+|---|---|
+| [**0.2.0**](docs/release-notes/v0.2.0.md) | The **Clean** workspace look: one sidebar with servers grouped by environment, a fleet table on Overview, and every server opening with Overview, Terminal and Files tabs. The hardware rack became a theme under Personalisation. Also shipped everything from 0.1.2 below. |
+| [0.1.2](docs/release-notes/v0.1.2.md) | The agent can use a Claude or ChatGPT subscription through the official CLI, a grouped provider list with setup first, a key-file picker on sign-in, a fix for "Channel send error" with many agent keys, and a dashboard that explains itself. Never published on its own; it went out as part of 0.2.0. |
+| [0.1.1](docs/release-notes/v0.1.1.md) | Guided connecting: sign in inline, passphrase-protected keys, changed host keys compared side by side, plain reasons for failures, and Daylight across the whole app. |
+| [0.1.0](docs/release-notes/v0.1.0.md) | The first release: the rack, agentless scan and score, strict host keys, dashboard, terminal with tunnels, SFTP files, Set the pins, the security radar, Keys, Backups, the AI agent seat, the encrypted vault, and installers for macOS, Windows and Linux. |
+
+The app icon (the "Keyhole Unit") ships in every installer, in `packaging/icons/`.
+
+## Roadmap
+
+What's done is everything above. This is what's still open, so nobody has to dig through branches to find it.
+
+### Waiting on a decision
+
+- **The v0.1.2 draft release.** It's still an unpublished draft on GitHub with no tag. Everything in it is already in 0.2.0, so it can be deleted, or published to keep the history complete.
+- **Code signing.** macOS builds aren't signed or notarised, and Windows builds aren't signed, which is why first launch needs an extra click. This needs an Apple Developer ID and a Windows code-signing certificate.
+
+### Planned, not built yet
+
+- **Jump hosts.** `ProxyJump` is read from `~/.ssh/config` and shown on import, but Rackline doesn't connect through the jump host yet.
+- **Unlock with Touch ID or Windows Hello**, and keeping the vault key in the OS keychain. Today the vault opens with the master password.
+- **Import from Termius.** Only `~/.ssh/config` and `known_hosts` are imported today.
+- **Alerts** when a disk fills up, a certificate is about to expire or a server stops answering.
+- **Services and logs.** Start, stop and restart services and read their logs from the server page, instead of from the terminal.
+- **Docker and Compose** controls. Today there is only a `docker ps` snippet in the terminal.
+- **Domains and HTTPS.** A wizard that sets up the reverse proxy and certificate for an app.
+- **Scheduled jobs.** Edit cron jobs and backup schedules visually.
+- **Run one command on many servers** at once, with the same preview and approval as fixes.
+- **In-app updates**, signed, so a new version doesn't mean a new download.
+- **Optional sync** between your computers, end-to-end encrypted. Off unless you turn it on.
+
+### On hold
+
+- **Phones and tablets.** GPUI only runs on desktop, so iOS and Android are out of scope for now.
 
 ## Build from source
 
